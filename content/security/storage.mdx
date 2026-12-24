@@ -1,0 +1,104 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../component/Tag'
+
+# Storage encryption <Tag description={"v26.8+"} />
+
+Portable Local database files and durable transaction or cluster coordination
+files can use independent encryption keys supplied through process environment
+variables. Each setting protects only its own storage; it does not enable
+whole-instance encryption.
+
+## Encryption coverage
+
+| Storage | Setting | Coverage |
+| --- | --- | --- |
+| Portable Local database | Data Source `configObject.filePasswordEnv` | The database file and its physical backup copies. `token` remains the separate database-user password. |
+| Soft Transaction journal | Application `softTransactions.filePasswordEnv` | Persisted operations, compensation decisions and local lock state. |
+| Transaction coordinator | Application `softTransactions.transactionManager.recovery.filePasswordEnv` | The configured coordinator state file, including durable native transaction decisions. |
+| Local cluster coordinator | Application `clustering.filePasswordEnv` | This instance's local coordination state, including persisted locks and identities. |
+| File-backed query buffer | Application `buffer.encrypt` | The existing file-store spill path, not RocksDB-backed batches. See [Buffer Manager](/engine/buffer-manager). |
+
+These settings do not encrypt RocksDB Data Source files or their backups,
+simulated MVCC, result-cache payloads or RocksDB-backed buffer batches. Logs
+and exports require their own protection; SQL exports can contain plaintext.
+File paths, file sizes and encryption headers also remain visible.
+
+## Supply keys
+
+For a new Portable Local database, add this field to its `configObject`:
+
+```yaml copy
+filePasswordEnv: "KUBLING_PORTABLE_FILE_KEY"
+```
+
+For transaction and coordination files, merge the relevant settings into the
+application configuration:
+
+```yaml copy
+softTransactions:
+  transactionsDBPath: "/var/lib/kubling/soft-transactions.db"
+  filePasswordEnv: "KUBLING_STX_FILE_KEY"
+  transactionManager:
+    recovery:
+      stateFilePath: "/var/lib/kubling/transaction-coordinator.db"
+      filePasswordEnv: "KUBLING_RECOVERY_FILE_KEY"
+clustering:
+  stateFilePath: "/var/lib/kubling/cluster.db"
+  filePasswordEnv: "KUBLING_CLUSTER_FILE_KEY"
+```
+
+These are storage settings, not a complete
+[cluster configuration](/engine/clustering#configure-the-cluster). A key is
+resolved only when its owning store opens. Instances without a local cluster
+coordinator file do not need that file's key. Coordination keys remain local
+and are not exchanged between instances; each node can use a different key.
+
+The recovery key requires an explicit `stateFilePath` or
+`recovery.enabled: true`, which selects the default coordinator path. A key
+reference alone does not activate recovery storage. See
+[Timeouts and recovery](/engine/tx/recovery).
+
+Each `filePasswordEnv` value is the name of a process environment variable,
+not an inline secret or a template expression. Deliver its value through the
+deployment's secret mechanism. Use independent keys and retain them separately
+from copies of the encrypted files. Do not put keys in descriptors, source
+control, command-line arguments or logs.
+
+Missing or blank keys prevent the corresponding store from opening. Portable
+Local file keys must also contain no spaces and cannot be combined with a
+non-empty literal `filePassword`. Kubling does not silently reuse another
+store's key or fall back to plaintext.
+
+## Existing files and key changes
+
+<Callout type="warning">
+  Setting `filePasswordEnv` does not convert an existing plaintext file.
+  Changing the environment value does not rotate an existing key. A wrong key
+  or encryption-mode mismatch prevents opening the file without replacing it.
+</Callout>
+
+Before any offline conversion or key change, stop every owner and preserve a
+verified recoverable copy with its original configuration and keys. Portable
+Local conversion must use a procedure compatible with its H2 database format;
+it is not performed automatically at startup.
+
+Kubling does not provide a managed converter or rotation workflow for the
+auxiliary transaction and coordination files. Keep their original settings
+until a separate offline procedure has been verified. Do not discard pending
+transaction or coordination state to create an encrypted replacement. Legacy
+recovery journal directories are not imported or encrypted by these options.
+
+## Backups and recovery
+
+[Portable Local physical backups](/engine/admin/backups) retain the database
+file's encryption. Recover each archive with the file key and database-user
+credentials valid when that copy was made, even if the running deployment now
+uses different credentials.
+
+The Data Source backup APIs do not include transaction journals or cluster
+coordination files. For an offline copy of those files, stop all owners and
+preserve the matching files, configuration and keys. Such copies do not create
+a consistent recovery point across independent systems.
+
+Filesystem permissions, repository access controls and storage-level
+encryption remain necessary for storage outside the coverage above.

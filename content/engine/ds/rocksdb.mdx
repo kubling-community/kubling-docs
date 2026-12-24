@@ -9,14 +9,15 @@ needs declared keys and indexes without running a separate database or
 provider.
 
 <Callout type="warning">
-  This Data Source is a preview. Backup and restore, native Data Source
-  transactions, destructive schema migration and certified production-scale
-  limits are not part of the current contract.
+  This Data Source is a preview. Native Data Source transactions, destructive
+  schema migration and certified production-scale limits are not part of the
+  current contract.
 </Callout>
 
 ## Which RocksDB feature is this?
 
-Kubling uses RocksDB in three independent places:
+The relational Data Source and other RocksDB-backed features have independent
+storage:
 
 | Feature | Stores | Configuration |
 | --- | --- | --- |
@@ -173,6 +174,34 @@ requested schema from being published.
 Changes outside this matrix require a new `storagePath` or an
 application-managed data migration.
 
+## Backups <Tag description={"v26.8+"} /> [#backups]
+
+Enable incremental backups in the Data Source's `configObject`:
+
+```yaml copy
+backup:
+  repositoryPath: "/var/backups/kubling/local-state"
+  retentionCount: 3
+  restoreLatestOnEmpty: false
+```
+
+Backups are disabled without `repositoryPath`. Use a separate repository for
+each Data Source, outside its live `storagePath`; neither path may contain the
+other. `retentionCount` defaults to `3` and must be positive.
+
+Online backups capture committed relational state, including the catalog,
+rows, primary keys and indexes. They do not include pending Soft Transactions,
+simulated MVCC, query buffers or other Data Sources.
+
+`restoreLatestOnEmpty` defaults to `false`. When enabled, startup can restore
+the latest backup only into an absent or empty `storagePath`. It never
+overwrites a populated store, and the restored catalog must match the
+configured DDL.
+
+See [Data Source backups](/engine/admin/backups) for explicit administrative
+permissions, API calls and the cold-restore procedure. These settings do not
+enable [file encryption](/security/storage) for RocksDB data or backups.
+
 ## Deploy and operate
 
 - Mount `storagePath` on storage sized for the expected rows and indexes.
@@ -182,7 +211,7 @@ application-managed data migration.
   deployment boundary; do not bypass the lock by sharing the directory.
 - Test DDL changes against a copy of the store before using `MIGRATE_SAFE` on
   important data.
-- Define an application-level backup procedure before relying on the preview
+- Create backups and rehearse a cold restore before relying on the preview
   for state that cannot be recreated.
 
 ## Troubleshooting

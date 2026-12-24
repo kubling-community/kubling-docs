@@ -69,6 +69,16 @@ precedence.
   encryption appropriate for the deployment.
 </Callout>
 
+<Tag description={"v26.8+"} /> The Soft Transaction journal and coordinator
+state file support independent environment-supplied file keys. See
+[Storage encryption](/security/storage) for configuration and key recovery
+precautions. Data Source backups do not include either file.
+
+With [clustered Soft Transactions](/engine/clustering), preserve the
+originating instance's journal and each coordinator's coordination file as
+well. Clustered lock ownership survives coordinator restarts and is not reset
+by replacing a local transaction journal.
+
 ## Recovery paths
 
 | Participant | What Kubling can recover | Requirements |
@@ -155,9 +165,10 @@ Kubling does not expose an API that guesses or marks the external outcome.
    state before returning traffic.
 
 <Callout type="warning">
-  Replacing the journal releases Kubling's retained recovery evidence and row
-  locks. It is safe only after the external outcome of every retained operation
-  has been resolved outside Kubling.
+  Replacing the journal discards local recovery evidence and can remove local
+  row-lock protection. It does not release persisted clustered locks. Retire a
+  journal only after the external outcome of every retained operation and its
+  associated lock ownership have been resolved.
 </Callout>
 
 ## Monitor recovery

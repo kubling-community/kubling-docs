@@ -151,7 +151,7 @@ Where:
 | PHYSICAL_WRITE | First successful persistence of a batch due to aging |
 | SPILL | First successful persistence of a batch due to memory pressure |
 
-#### Physical persistence events <Tag description={"v26.7+"} />
+#### Physical persistence events <Tag description={"v26.7+"} /> [#physical-persistence-events]
 
 For `PHYSICAL_WRITE` and `SPILL`, `bytes` is Kubling's batch-size estimate and
 `elements` is the number of rows in the batch. Both events retain the original

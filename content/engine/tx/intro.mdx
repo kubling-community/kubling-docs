@@ -1,4 +1,5 @@
 import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
 
 # Transactions
 
@@ -38,6 +39,26 @@ rollback remain controlled by the surrounding transaction.
   Native transaction support and durable recovery are separate capabilities. A
   provider may safely commit and roll back while its connection is alive but be
   unable to recover a prepared branch after either process restarts.
+</Callout>
+
+### Native transaction options <Tag description={"v26.8+"} /> [#native-transaction-contracts]
+
+These options solve different problems within native transactions. They are
+not additional transaction models:
+
+| Need | Option | Example |
+| --- | --- | --- |
+| Limit which Data Sources a connection may use | [Transaction scope](/engine/tx/native-scopes) | Update PostgreSQL business data without allowing a query to include a Kubernetes provider. |
+| Keep several queries on the same database state | [Read-only snapshot](/engine/tx/read-only-snapshots) | Export related tables without mixing changes committed between queries. |
+
+A scope does not freeze the data. A snapshot is read-only and belongs to one
+physical Data Source, not the whole federation. Neither option grants data
+access permissions.
+
+<Callout type="info">
+  Applications select these options through the **Kubling JDBC driver**.
+  The public gRPC API supports transactions but does not yet expose these scope
+  and snapshot options.
 </Callout>
 
 ## Soft Transactions

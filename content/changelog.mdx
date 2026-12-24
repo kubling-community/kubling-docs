@@ -3,6 +3,46 @@
 This page covers Kubling releases. KDV is versioned independently; see the
 [KDV changelog](/cli/changelog) for CLI releases.
 
+## v26.8
+
+- Enabled SQL and gRPC transports now require valid TLS configuration or an
+  explicit plaintext setting. Review the
+  [transport security requirements](/security/communication#enabling-security)
+  before upgrading.
+- Added private [clustering](/engine/clustering) for coordinating Soft
+  Transaction row locks across Kubling instances.
+- Added [Portable Local schema management](/engine/ds/portable#schema-management)
+  with schema validation, safe non-destructive changes and explicit migrations.
+- Added [online backups and cold restore](/engine/admin/backups) for Portable
+  Local and the Preview embedded RocksDB Data Source, with explicit
+  administrative permissions.
+- Added [external file keys](/security/storage) for Portable Local databases,
+  durable transaction state and cluster coordination state.
+- Added [transaction scopes](/engine/tx/native-scopes) and
+  [read-only snapshots](/engine/tx/read-only-snapshots) through the Kubling JDBC
+  driver for supported Portable Local and PostgreSQL configurations.
+- Added optional [isolated result storage](/engine/cache/storage), separate
+  from active query buffering.
+- Added opt-in [cache coherence](/engine/cache/clustering) and
+  [shared query results](/engine/cache/shared-results) across compatible
+  Kubling instances, with dedicated
+  [metrics](/observability/metrics#cache-coherence-metrics).
+- Added [JWT verification and signing](/security/jwt) to authentication scripts
+  for integrations with external identity systems.
+- Fixed prepared JDBC values, streamed BLOB/CLOB handling and inserts into
+  session-local temporary tables.
+- Fixed queries over explicitly mapped Data Source tables, including nested
+  joins, mixed sort directions and PostgreSQL writes.
+- Fixed native transaction recovery connection leaks and handling of expired
+  transactions.
+- Corrected authentication errors in JDBC and permission errors in JDBC and
+  gRPC.
+- Fixed integer parameters in PostgreSQL-compatible simple query mode.
+- Fixed gRPC server information to report the Kubling Engine version.
+- Fixed catalog discovery when no properties file is configured.
+- Improved startup and metrics-export diagnostics, and updated bundled
+  runtime dependencies.
+
 ## v26.7.2
 
 - Added `MARIADB` as the primary Data Source type for MariaDB and compatible

@@ -55,6 +55,10 @@ Configure the listener in Kubling's main application configuration:
 
 ```yaml copy
 transports:
+  nativeProtocol:
+    enable: false
+  pgProtocol:
+    enable: false
   grpc:
     enable: true
     bindAddress: "0.0.0.0"
@@ -63,8 +67,12 @@ transports:
 ```
 
 `secure: false` is appropriate only for local development or an isolated test
-network. For a production listener, enable TLS, configure its server key store
-and restrict inbound networks. See
+network. The example disables the other client transports. Each enabled
+listener must either have a valid TLS configuration or explicitly select
+plaintext; omitting `secure` defaults to TLS and requires a server key store.
+
+For a production listener, enable TLS, configure its server key store and
+restrict inbound networks. See
 [Communication security](/security/communication#configure-transports).
 
 When Kubling runs in a container, publish the configured port or attach the
@@ -86,6 +94,10 @@ In `quickstart/app-config.yaml`, change the existing gRPC transport to:
 
 ```yaml copy
 transports:
+  nativeProtocol:
+    enable: false
+  pgProtocol:
+    enable: false
   grpc:
     enable: true
     bindAddress: "0.0.0.0"

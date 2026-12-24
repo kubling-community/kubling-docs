@@ -332,6 +332,13 @@ Observe the advertised affinity. Losing the owning node can make a session,
 transaction observation or LOB reference unavailable even while another
 Kubling node is healthy.
 
+<Callout type="info">
+  [Transaction scopes](/engine/tx/native-scopes) and
+  [read-only snapshots](/engine/tx/read-only-snapshots) are separate options
+  exposed by the Kubling JDBC driver. This gRPC contract supports transactions
+  but does not yet negotiate those two options.
+</Callout>
+
 ## LOB lifecycle <Tag description={"v26.5+"} />
 
 An accepted `lob_read_v1` result may contain an immutable, session-scoped

@@ -5,8 +5,10 @@ import Tag from '../../component/Tag'
 
 Having traces in database engines is not always revealing, unless queries are distributed. In those cases, understanding how the query processor handled each step becomes critical.
 
-Kubling is not a distributed system in the traditional sense, as it builds *federations* rather than *clusters* (at least regarding query execution).  
-However, the Distributed Query Processor (DQP) behaves as an internal distributed engine, [as explained here](/concepts/architecture#query-engine).
+The Distributed Query Processor (DQP) plans and executes federated queries,
+[as explained here](/concepts/architecture#query-engine). Optional
+[clustering](/engine/clustering) coordinates runtime state between instances;
+it does not distribute query execution across cluster members.
 
 This is a key concept to understand how Kubling emits tracing information and what you can do with it.
 

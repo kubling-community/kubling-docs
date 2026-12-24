@@ -362,7 +362,7 @@ This is a per-transport metric. Use the attached tags (`transport=native` and `t
 Total number of outbound network bytes sent since the current instance started.
 As with inbound metrics, this is collected per transport. Use the `transport` tag to filter and attribute usage correctly.
 
-### Buffer Manager metrics <Tag description={"v25.6+"} />
+### Buffer Manager metrics <Tag description={"v25.6+"} /> [#buffer-manager-metrics]
 
 | Metric | Type | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -374,7 +374,7 @@ As with inbound metrics, this is collected per transport. Use the `transport` ta
 Use these process-wide metrics with the query-correlated events described in
 [Buffer Manager](/engine/buffer-manager#observe-buffer-use).
 
-## Transaction metrics <Tag description={"v26.7+"} />
+## Transaction metrics <Tag description={"v26.7+"} /> [#transaction-metrics]
 
 The canonical transaction metrics cover native database, provider-native and
 Soft Transaction participants.
@@ -447,7 +447,7 @@ deltas between snapshots, so cumulative values are not counted repeatedly.
 Metrics are engine-side observations. They do not prove that a disconnected
 HTTP caller received the final task snapshot.
 
-## Cache metrics <Tag description={"v24.5.3+"} />
+## Cache metrics <Tag description={"v24.5.3+"} /> [#cache-metrics]
 
 Aggregate metrics describe all backing caches in the current Kubling process:
 
@@ -457,9 +457,9 @@ Aggregate metrics describe all backing caches in the current Kubling process:
 | `kubling.cache.entries.current` | Gauge | entries | Entries currently retained. |
 | `kubling.cache.hit.count` | Counter | lookups | Lookups that returned a cached value. |
 | `kubling.cache.hit.ratio` | Gauge | percent | Percentage of cache lookups that were hits. It reports `0` before the first lookup. |
-| `kubling.cache.mem.usage` | Gauge | MiB | Estimated capacity charged across the backing caches. This is not JVM heap use. |
+| `kubling.cache.mem.usage` | Gauge | MiB | Estimated capacity charged across the backing caches, not total process memory use. |
 
-### Per-cache metrics <Tag description={"v26.7+"} />
+### Per-cache metrics <Tag description={"v26.7+"} /> [#per-cache-metrics]
 
 Detailed metrics add a bounded `cache` tag so result and prepared-plan cache
 behavior can be inspected separately:
@@ -488,6 +488,88 @@ identify pressure from either the entry limit or logical-size limit.
 
 See [Query result cache](/engine/cache#observe-cache-behavior) for cache
 configuration, identity and invalidation behavior.
+
+### Cache coherence metrics <Tag description={"v26.8+"} /> [#cache-coherence-metrics]
+
+These metrics describe [cache coherence](/engine/cache/clustering) in the
+current process. They use the existing metrics configuration and exporters;
+no additional metrics switch is required.
+
+| Metric | Type and tags | Meaning |
+| --- | --- | --- |
+| `kubling.cache.coherence.available` | Gauge | `1` when this instance has activated cache access after successful replay; `0` when disabled or suspended, including during replay/publication. |
+| `kubling.cache.coherence.dirty.tables` | Gauge | Last authoritative count of tables with unresolved mutations, not a live cluster-wide total. |
+| `kubling.cache.coherence.last.applied` | Gauge | Last coherence commit index applied by this instance. |
+| `kubling.cache.coherence.operations` | Counter, `operation`, `outcome` | Client invocations requested and their terminal outcomes. A retried transaction completion creates another invocation. |
+| `kubling.cache.coherence.duration` | Timer, `operation`, `outcome` | Duration of completed client invocations. |
+| `kubling.cache.coherence.attempts` | Counter, `operation`, `route` | Local or remote routing attempts within an invocation. |
+| `kubling.cache.coherence.retries` | Counter, `operation`, `route` | Routing attempts after the first within an invocation. |
+| `kubling.cache.coherence.responses` | Counter, `operation`, `route`, `outcome` | Successful, redirected or failed routing responses. |
+| `kubling.cache.coherence.replays` | Counter, `outcome` | Local replay requests and outcomes. |
+| `kubling.cache.coherence.replay.duration` | Timer, `outcome` | Duration of completed local replays. |
+| `kubling.cache.coherence.applied` | Counter, `event` | Coherence events applied locally. |
+| `kubling.cache.coherence.history.gaps` | Counter | Observed retained-history gaps, not a count of missed invalidations. |
+| `kubling.cache.coherence.resyncs` | Counter | Successful local resynchronizations after a history gap. |
+| `kubling.cache.coherence.recoveries` | Counter | Successful replay after an observed replay failure. |
+| `kubling.cache.coherence.completions` | Counter, `outcome` | Transaction-completion queue activity and submission/retry outcomes. |
+| `kubling.cache.coherence.completions.pending` | Gauge | This process's queued transaction completions, not all active cluster mutations. |
+
+The built-in tag values are fixed:
+
+- `operation`: `BEGIN`, `COMPLETE`, `ABORT`, `INVALIDATE`, `REPLAY`
+- invocation/replay `outcome`: `REQUESTED`, `SUCCEEDED`, `FAILED`, `TIMEOUT`, `CLOSED`
+- routing `route`: `LOCAL`, `REMOTE`; response `outcome`: `SUCCEEDED`, `REDIRECTED`, `FAILED`
+- applied `event`: `BEGIN`, `COMPLETE`, `ABORT`, `INVALIDATE`, `NO_OP`
+- completion `outcome`: `QUEUED`, `ATTEMPTED`, `RETRIED`, `SUCCEEDED`, `FAILED`, `SCHEDULE_FAILED`
+
+Use `outcome=REQUESTED` to count invocation or replay requests. Do not sum it
+with terminal outcomes as if they were separate operations. Routing attempts
+are neither network-packet counts nor unique source mutations.
+
+<Callout type="info">
+  Publication acknowledgment and local replay are different observations.
+  Neither proves every other instance has caught up. `available=1` can coexist
+  with dirty tables that deliberately remain excluded from caching. Inspect
+  changes over time rather than treating one availability sample as cluster
+  health.
+</Callout>
+
+| Observation | Investigate |
+| --- | --- |
+| Sustained `available=0` with replay failures or timeouts | Coordinator majority, private connectivity, mutual TLS and compatibility. |
+| `available=1` with a persistent dirty-table count | Unresolved transactions, including work whose originating instance failed. A timeout does not clear that state. |
+| Pending completions grow and `RETRIED` increases | Completion publication and coordinator reachability. |
+| Completion `SCHEDULE_FAILED` increases | Whether retry scheduling is operating, even if source queries still succeed. |
+| History gaps increase | Retained-history availability and the instance's replay progress. Successful resync clears local results before cache access resumes. |
+
+### Shared-result metrics <Tag description={"v26.8+"} /> [#shared-result-metrics]
+
+When [shared results](/engine/cache/shared-results) are enabled, these metrics
+describe the current instance's L2 activity:
+
+| Metric | Type and tags | Meaning |
+| --- | --- | --- |
+| `kubling.cache.shared.operations` | Counter, `operation`, `outcome` | Shared lookup, publication and invalidation outcomes. |
+| `kubling.cache.shared.duration` | Timer, `operation`, `outcome` | Shared operation duration. |
+| `kubling.cache.shared.bytes` | Counter, `direction` | Payload bytes received or sent. |
+| `kubling.cache.shared.transfers.active` | Gauge | Concurrent payload operations in this instance. |
+| `kubling.cache.shared.storage.used.bytes` | Gauge | Logical payload bytes retained locally, including staged transfers, not physical filesystem usage. |
+| `kubling.cache.shared.entries` | Gauge | Shared entries retained locally. |
+
+`operation` is `LOOKUP`, `PUBLISH` or `INVALIDATE`. `outcome` is `HIT`, `MISS`,
+`ACCEPTED`, `REJECTED`, `UNAVAILABLE` or `SATURATED`. `direction` is `INBOUND`
+or `OUTBOUND`; not every operation uses every outcome.
+
+A lookup `HIT` is evidence of shared reuse. A publication `REJECTED` can be a
+normal admission decision for a cheap or oversized result. Repeated `SATURATED`
+outcomes call for comparing workload concurrency with transfer limits;
+`UNAVAILABLE` calls for checking owners, coherence and connectivity. A low L2
+hit rate alone does not mean SQL queries are failing.
+
+The built-in coherence and shared-result labels exclude SQL, parameters,
+payload values, table names, users and credentials. The ordinary local cache
+metrics above remain separate; L2 metrics do not add per-query Performance
+Tracer attribution.
 
 ## Prometheus
 The metrics mentioned above are automatically adapted to [Prometheus format](https://github.com/prometheus/docs/blob/main/content/docs/instrumenting/exposition_formats.md).<br/>

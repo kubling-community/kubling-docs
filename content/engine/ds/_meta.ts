@@ -3,7 +3,7 @@ export default {
     "db-data-sources": "Database",
     "script-doc": "Script Document",
     "embedded": "",
-    "portable": "",
+    "portable": "Portable Local",
     "rocksdb": "RocksDB",
     "kubling": "Kubling",
     "industrial": "Industrial",

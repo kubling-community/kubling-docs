@@ -1,0 +1,134 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
+
+# Consistent reads across queries <Tag description={"v26.8+"} />
+
+An export may read `ORDERS` and then `ORDER_LINES` in separate queries. If
+another session changes data between those reads, the results can describe
+different database states.
+
+A **read-only snapshot** makes both queries see the state established when
+the transaction began, even if other sessions commit changes afterward. The
+same rule applies to tables first read later in the transaction.
+
+This is a read-only view over one physical Data Source, not a backup or a
+copy of its files. It does not create a shared point in time across a
+federation. A [transaction scope](/engine/tx/native-scopes), by contrast,
+limits which sources the connection can access without freezing their data.
+
+## Enable a snapshot source
+
+Set `readOnlySnapshotEnabled: true` in the Data Source's `configObject`. The
+default is `false`, and only one physical source per VDB may enable it.
+
+See the source-specific requirements for
+[Portable Local](/engine/ds/portable#native-transaction-contracts) and
+[PostgreSQL](/engine/ds/db-data-sources#postgresql-transaction-contracts).
+Both require disabled Soft Transactions and simulated MVCC, an eligible
+physical schema and no concurrent schema changes.
+
+Snapshot-only use does not require a named transaction scope or native
+transaction recovery. Other sources in the VDB remain available to ordinary
+connections, but they are not added to the snapshot.
+
+## Begin with the Kubling JDBC driver [#open-and-begin-through-jdbc]
+
+The application requests this read-only view on its connection to Kubling
+through the [Kubling JDBC driver](/clients/drivers/native_jdbc#transaction-contracts).
+Use a driver release that implements snapshot negotiation. The public gRPC
+API does not yet expose this snapshot option.
+
+Set `readOnlySnapshot=required`, verify acceptance, disable auto-commit and
+begin the transaction before exporting.
+
+Supply `KUBLING_JDBC_URL`, `KUBLING_USER` and `KUBLING_PASSWORD` for the target
+VDB. This example assumes `business.ORDERS` and `business.ORDER_LINES` both
+belong to its snapshot source:
+
+```java copy
+import com.kubling.jdbc.KublingConnection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.Properties;
+
+var props = new Properties();
+props.setProperty("user", System.getenv("KUBLING_USER"));
+props.setProperty("password", System.getenv("KUBLING_PASSWORD"));
+props.setProperty("readOnlySnapshot", "required");
+
+try (var connection = DriverManager.getConnection(
+        System.getenv("KUBLING_JDBC_URL"), props)) {
+    var kubling = connection.unwrap(KublingConnection.class);
+    var capabilities = kubling.getReadOnlySnapshotCapabilities().orElseThrow(
+            () -> new SQLException("No snapshot contract was returned"));
+    if (!capabilities.isAccepted()) {
+        throw new SQLException("The read-only snapshot was not accepted");
+    }
+
+    connection.setAutoCommit(false);
+    try (var statement = connection.createStatement()) {
+        statement.setQueryTimeout(60);
+        statement.execute("START TRANSACTION");
+        var snapshotId = kubling.getReadOnlySnapshotId().orElseThrow(
+                () -> new SQLException("Snapshot begin was not acknowledged"));
+
+        for (String sql : List.of(
+                "SELECT ID, AMOUNT FROM business.ORDERS ORDER BY ID",
+                "SELECT ORDER_ID, AMOUNT FROM business.ORDER_LINES ORDER BY ORDER_ID")) {
+            try (var rows = statement.executeQuery(sql)) {
+                while (rows.next()) {
+                    // Write the current row to the export.
+                }
+            }
+        }
+        connection.commit();
+    }
+}
+```
+
+The begin acknowledgement confirms the snapshot is active; advertised support
+alone does not. `snapshotId` is opaque and is not a token for resuming an
+interrupted export.
+
+<Callout type="warning">
+  `setReadOnly(true)` and a JDBC isolation label do not negotiate this
+  guarantee. If required mode is unavailable, the connection fails rather
+  than falling back to ordinary reads. This contract does not certify
+  writable `SERIALIZABLE`.
+</Callout>
+
+## What belongs to the snapshot
+
+Admitted queries, joins between tables in the source, cursors and streamed
+values use the retained snapshot. Ordinary query-result caches are bypassed.
+Writes and dependencies on other Data Sources are rejected.
+
+Use a dedicated connection for the export. Perform schema discovery, SQL
+system/catalog queries and preflight checks on an ordinary connection; they
+are not implicitly admitted into a business snapshot. Inspecting the
+`KublingConnection` capabilities shown above does not issue those SQL queries.
+
+## Capacity and completion
+
+Kubling retains one connection to the Data Source for each active snapshot,
+using an additional bounded pool. Its maximum size is the Data Source's
+`maxConnectionPoolSize`, separate from the ordinary source pool. Budget for
+both pools. Long-running snapshots also retain database history and can
+increase storage pressure.
+
+Commit or rollback ends the current snapshot. The next transaction must
+establish a new one and receives a new ID. Closing a result set does not end
+the snapshot; consume streamed values before completing the transaction.
+If the application pools connections to Kubling, keep ordinary and snapshot
+connections separate: required mode remains fixed for the underlying
+connection to Kubling.
+
+Pool exhaustion fails rather than weakening the contract. Cancellation,
+timeout, deployment changes or connection loss can invalidate the snapshot.
+Close the affected connection and discard any incomplete export. A new
+connection starts a new snapshot, not a continuation of the old one.
+
+These are local read-only transactions, not participants in a client-managed
+distributed transaction. For native writes over an admitted subset, see
+[Limit transaction participants](/engine/tx/native-scopes).

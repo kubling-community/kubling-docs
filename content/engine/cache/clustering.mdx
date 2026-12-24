@@ -1,0 +1,105 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
+
+# Cache coherence <Tag description={"v26.8+"} />
+
+Cache coherence coordinates result invalidation when several Kubling instances
+access equivalent Data Sources. A mutation observed by one participating
+instance is published in an ordered history that the others replay.
+
+Results remain local unless [shared results](/engine/cache/shared-results) are
+also enabled. Coherence does not copy source data or create a distributed
+transaction or snapshot.
+
+## Configure coherence
+
+First configure the [private cluster transport](/engine/clustering), including
+stable instance names, the cluster ID, mutual TLS, seeds and durable coordinator
+storage. Then merge this fragment into every participating instance's
+application configuration:
+
+```yaml copy
+cache:
+  clustering:
+    enabled: true
+    coordinators:
+      - "node-a"
+      - "node-b"
+      - "node-c"
+```
+
+All participants must agree on this coordinator list and on the effective
+Data Source configurations and physical catalog metadata. The list must have
+an odd number of distinct instance names, each present in `clustering.seeds`.
+With three coordinators, two must be able to communicate to order decisions.
+
+Cache coordinators store coherence state in their local
+`clustering.stateFilePath`. Their membership and replicated state are separate
+from clustered Soft Transaction locks, even when the same instances perform
+both roles. Cache coherence can be enabled without enabling Soft Transactions.
+
+This configuration does not enable Data Source caching by itself. Retain the
+[Data Source and table policies](/engine/cache#enable-caching-for-a-data-source)
+for the results you intend to cache.
+
+## What other instances observe
+
+The instance executing a mutation invalidates its affected local results
+immediately and publishes the affected table identities. Other instances
+invalidate their matching results when they apply that event.
+
+For a transaction, coherence records that affected tables have an unresolved
+mutation. After another instance receives that event, it bypasses cached
+results for those tables until the transaction's completion is resolved.
+Commit or rollback resolves the pending state through transaction completion.
+
+<Callout type="warning">
+  Coherence provides ordered convergence, not immediate read-after-write
+  consistency across instances. A successful write does not wait for every
+  remote local cache to catch up. A read immediately sent to another instance
+  can still return the previous committed value.
+</Callout>
+
+Replay is periodic, with a one-second delay after each completed poll. That
+delay is not an upper bound on convergence: network latency, coordinator
+availability and pending work can extend it. Do not use coherence as a
+substitute for a transaction's isolation requirements.
+
+## Unavailable coordination and unresolved mutations
+
+| Condition | Cache behavior |
+| --- | --- |
+| Coherence is unavailable or cannot obtain a coordinator majority | The instance bypasses result-cache access after detecting the failure. Queries can read their sources instead. |
+| The instance missed retained history | It clears its local result caches before resynchronizing. |
+| A transaction completion cannot be published | Cache access remains suspended while the completion is retried. |
+| A transaction remains unresolved after its originating instance fails | Affected tables remain excluded from caching after replay, including across coordinator restarts. |
+
+A timeout, restart or leadership change does not declare an unknown mutation
+committed or rolled back. Preserve the relevant transaction and coordinator
+state and investigate the originating operation. Cache bypass is not proof
+that the Data Source is unavailable, and it does not relax independent
+transaction or [row-lock guarantees](/engine/tx/rowlocking).
+
+Use the [coherence metrics](/observability/metrics#cache-coherence-metrics) to
+distinguish unavailable coordination, replay gaps and unresolved work.
+
+## Changes made outside Kubling
+
+Coherence cannot discover direct database writes, external API calls or
+mutations made through a non-participating instance. These still require
+bounded TTLs, explicit invalidation or a source integration that delivers a
+change signal. Enabling coherence does not create a generic change-data-capture
+bridge or provider notification channel.
+
+<Callout type="info">
+  Without shared results, the manual HTTP invalidation endpoint clears only
+  the receiving instance, even when coherence is enabled. Send the purge to
+  every relevant instance or use bounded TTLs. With shared results enabled,
+  the endpoint also orders invalidation of shared dependencies; remote local
+  caches still converge through replay. See
+  [Manual invalidation](/engine/cache#invalidation).
+</Callout>
+
+Bound retention in every caching layer that can serve the data. A TTL limits
+how long a cached result can be reused; it does not provide a source snapshot
+or isolation across several queries.

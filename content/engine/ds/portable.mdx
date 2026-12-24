@@ -1,65 +1,52 @@
-import { Callout } from 'nextra/components'
+import { Callout, FileTree } from 'nextra/components'
 import Tag from '../../../component/Tag'
-import { FileTree } from 'nextra/components'
 
-## Portable Local Data Source (`PORTABLE_LOCAL`) <Tag description={"v24.5.7+"} />
+# Portable Local Data Source (`PORTABLE_LOCAL`) <Tag description={"v24.5.7+"} />
 
-This **database data source** is based on the **H2 database engine**. It creates a **single-file, locally-stored database**.
+The `PORTABLE_LOCAL` Data Source stores relational data in a local H2 database
+file. Use it for small datasets that must persist across Kubling restarts or
+be moved between instances.
 
-The primary goal of this data source is to create lightweight, portable databases for storing **small amounts of information** that:
-
-- Must persist across Kubling engine shutdowns.
-- Can be shared with other Kubling instances or tools.
-
-H2 was chosen over Kubling's internal small database engine (used for metadata storage) because it provides greater flexibility:
-
-- You can open H2 databases using a wide variety of third-party tools.
-- Accessing data does not depend on Kubling, making it easier to extract or view stored information independently.
-- It allows you to treat this data source as any other regular remote data source.
+The file can also be opened with compatible H2 tools without running Kubling.
+Stop all owners before moving or opening a separate copy of the database.
 
 ## Configuration
 <details>
 <summary>Portable Source configuration</summary>
 ```yaml
+---
 type: "object"
 id: "schema:kubling:model:vdb:sources:PortableLocalSourceConfig"
 properties:
-  dataSourceName:
-    type: "string"
-    description: "Internal Engine data source name."
-  serverAddress:
-    type: "string"
-    description: "Address of the remote data source."
-  serverPort:
-    type: "integer"
-    description: "Port where the remote data source is listening for connections."
-  databaseName:
-    type: "string"
-    description: "Remote Data Base name."
-  userName:
-    type: "string"
-    description: "Username used to establish the connection."
-  token:
-    type: "string"
-    description: "Token or password used to establish the connection."
-  maxConnectionPoolSize:
-    type: "integer"
-    description: "Maximum number of connections the Engine will open. Default: 5"
-  minConnectionPoolSize:
-    type: "integer"
-    description: "Minimum number of connections the Engine will keep open. Default:\
-      \ 1"
-  maxConnectionIdleMilliseconds:
-    type: "integer"
-    description: "Maximum time in milliseconds a connection can live in the pool without\
-      \ being used. Once reached, the connection is closed and removed from the pool.Default:\
-      \ 7200000ms (2 hours)"
-  maxConnectionLifeTimeMilliseconds:
-    type: "integer"
-    description: "Maximum time in milliseconds a connection can live in the pool.\
-      \ Once reached, the connection is closed and removed from the pool. In case\
-      \ of pool size is less than minConnectionPoolSize after the removal, a new fresh\
-      \ connection is created.Default: 14400000ms (4 hours)"
+  DDLFilePaths:
+    type: "array"
+    description: "Allows to run multiple DDL, loaded from external file paths, in\
+      \ the REMOTE data source once the connection is established."
+    items:
+      type: "string"
+  allowBruteForceOperations:
+    type: "boolean"
+    description: "Allows the engine to perform Update and Delete operations using\
+      \ all fields as a fallback when no other way to identify rows is available.\
+      \ It is only useful when Kubling's side generated fields are present in the\
+      \ condition clause of the operation, otherwise the operations are pushed as-is."
+  backup:
+    type: "object"
+    description: "Optional full backups for this Kubling Portable Local data source.\
+      \ Disabled without repositoryPath. Requires disabled Soft Transactions/MVCC;\
+      \ copies containing prepared native transactions are not published. Backups\
+      \ retain database encryption and do not include external recovery journals."
+    id: "schema:kubling:model:vdb:sources:PortableLocalBackupConfig"
+    properties:
+      repositoryPath:
+        type: "string"
+        description: "Filesystem backup repository, outside the database directory.\
+          \ Artifacts are partitioned by VDB, version, data source and physical path.\
+          \ Omission disables managed backups."
+      retentionCount:
+        type: "integer"
+        description: "Number of completed full backups retained after successful publication.\
+          \ Default: 3. Failed backups do not remove previous copies."
   cache:
     type: "object"
     id: "schema:kubling:connectors:translation:model:CacheDataSourceConfig"
@@ -72,12 +59,84 @@ properties:
         type: "integer"
         description: "The time-to-live (TTL) for cache entries, in seconds. Default\
           \ is 43,200 seconds (12 hours)."
-  allowBruteForceOperations:
+  contributesToHealth:
     type: "boolean"
-    description: "Allows the engine to perform Update and Delete operations using\
-      \ all fields as a fallback when no other way to identify rows is available.\
-      \ It is only useful when Kubling's side generated fields are present in the\
-      \ condition clause of the operation, otherwise the operations are pushed as-is."
+    description: "Indicates whether this data source contributes to the engine's overall\
+      \ health status. When set to true, if this data source is not healthy, the engine\
+      \ will be marked as unhealthy. Otherwise, the health status of this data source\
+      \ is ignored in the overall assessment."
+  dataSourceName:
+    type: "string"
+    description: "Internal Engine data source name."
+  dataSourceProperties:
+    type: "object"
+    additionalProperties:
+      type: "string"
+  databaseName:
+    type: "string"
+    description: "Remote Data Base name."
+  ddl:
+    type: "string"
+    description: "Allows to run a DDL in the REMOTE data source once the connection\
+      \ is established."
+  filePassword:
+    type: "string"
+  filePasswordEnv:
+    type: "string"
+    description: "Name of a process environment variable containing the Kubling Portable\
+      \ Local file encryption password. When configured, the variable must exist,\
+      \ be non-blank and contain no spaces. Cannot be combined with a non-empty filePassword.\
+      \ Missing secrets reject startup instead of creating an unencrypted database.\
+      \ The database user password remains token."
+  filePath:
+    type: "string"
+    description: "Path to file where to store the database."
+  maxConnectionIdleMilliseconds:
+    type: "integer"
+    description: "Maximum time in milliseconds a connection can live in the pool without\
+      \ being used. Once reached, the connection is closed and removed from the pool.Default:\
+      \ 7200000ms (2 hours)"
+  maxConnectionLifeTimeMilliseconds:
+    type: "integer"
+    description: "Maximum time in milliseconds a connection can live in the pool.\
+      \ Once reached, the connection is closed and removed from the pool. In case\
+      \ of pool size is less than minConnectionPoolSize after the removal, a new fresh\
+      \ connection is created.Default: 14400000ms (4 hours)"
+  maxConnectionPoolSize:
+    type: "integer"
+    description: "Maximum number of connections the Engine will open. Default: 5"
+  migrationDir:
+    type: "string"
+    description: "Specifies a directory containing explicit Flyway migration scripts.\
+      \ When useKublingDDL is enabled, pending scripts run before canonical schema\
+      \ validation or safe migration. When useKublingDDL is disabled, migration scripts\
+      \ replace direct DDL initialization."
+  minConnectionPoolSize:
+    type: "integer"
+    description: "Minimum number of connections the Engine will keep open. Default:\
+      \ 1"
+  readOnlySnapshotEnabled:
+    type: "boolean"
+    description: "Enables the opt-in JDBC local read-only snapshot contract for this\
+      \ physical source. Requires useKublingDDL and disabled Soft Transactions/MVCC.\
+      \ Only one source per VDB may enable it. Uses a separate bounded connection\
+      \ pool; does not certify JDBC SERIALIZABLE, federation, or concurrent schema\
+      \ changes. Default: false."
+  schemaManagement:
+    type: "string"
+    description: "Controls how an existing portable-local schema is handled when useKublingDDL\
+      \ is enabled. VALIDATE rejects differences from the canonical Kubling DDL. MIGRATE_SAFE\
+      \ applies supported non-destructive changes before the data source becomes available.\
+      \ Default: VALIDATE"
+    enum:
+    - "VALIDATE"
+    - "MIGRATE_SAFE"
+  serverAddress:
+    type: "string"
+    description: "Address of the remote data source."
+  serverPort:
+    type: "integer"
+    description: "Port where the remote data source is listening for connections."
   softTransactions:
     type: "object"
     id: "schema:kubling:model:vdb:sources:SoftTransactionsSourceGeneralConfig"
@@ -88,6 +147,23 @@ properties:
           \ are captured and applied at transaction boundaries (prepare/commit), without\
           \ requiring the underlying system to provide transactional guarantees. Defaults\
           \ to false."
+      mvcc:
+        type: "object"
+        description: "Enables the simulated MVCC engine for the data source. Defaults\
+          \ to disabled."
+        id: "schema:kubling:model:vdb:sources:MVCCSimConfig"
+        properties:
+          dbBasePath:
+            type: "string"
+            description: "Optional path to the RocksDB directory used to store MVCC\
+              \ state locally. If not provided, Kubling will allocate an isolated\
+              \ temporary directory."
+          enabled:
+            type: "boolean"
+            description: "Enables the MVCC simulation layer. When enabled, Kubling\
+              \ maintains transaction-local visibility using versioned records. Rows\
+              \ inserted, deleted or updated inside the transaction will override\
+              \ values returned by the remote data source. Defaults to false."
       strategy:
         type: "string"
         description: "Defines how soft transactions should be handled for this data\
@@ -99,89 +175,47 @@ properties:
         enum:
         - "IMMEDIATE_OPERATION"
         - "DEFER_OPERATION"
-      mvcc:
-        type: "object"
-        id: "schema:kubling:model:vdb:sources:MVCCSimConfig"
-        description: "Enables the simulated MVCC engine for the data source. Defaults\
-          \ to disabled."
-        properties:
-          enabled:
-            type: "boolean"
-            description: "Enables the MVCC simulation layer. When enabled, Kubling\
-              \ maintains transaction-local visibility using versioned records. Rows\
-              \ inserted, deleted or updated inside the transaction will override\
-              \ values returned by the remote data source. Defaults to false."
-          dbBasePath:
-            type: "string"
-            description: "Optional path to the RocksDB directory used to store MVCC\
-              \ state locally. If not provided, Kubling will allocate an isolated\
-              \ temporary directory."
-  contributesToHealth:
-    type: "boolean"
-    description: "Indicates whether this data source contributes to the engine's overall\
-      \ health status. When set to true, if this data source is not healthy, the engine\
-      \ will be marked as unhealthy. Otherwise, the health status of this data source\
-      \ is ignored in the overall assessment."
-  dataSourceProperties:
-    type: "object"
-    additionalProperties:
-      type: "string"
-  filePath:
+  token:
     type: "string"
-    description: "Path to file where to store the database."
-  filePassword:
-    type: "string"
+    description: "Token or password used to establish the connection."
   useKublingDDL:
     type: "boolean"
-    description: "Indicates that the provided DDL should be interpreted using the\
-      \ Kubling DDL syntax instead of native H2. When enabled, Kubling will translate\
-      \ the schema definition into H2-compatible DDL before execution. This mode is\
-      \ mutually exclusive with migration scripts: when this option is true, the migrationDir\
-      \ configuration must not be set."
-  ddl:
+    description: "Indicates that the provided DDL uses Kubling syntax. When enabled,\
+      \ this definition is the canonical schema for the Kubling Portable Local data\
+      \ source."
+  userName:
     type: "string"
-    description: "Allows to run a DDL in the REMOTE data source once the connection\
-      \ is established."
-  ddlfilePaths:
-    type: "array"
-    items:
-      type: "string"
-  migrationDir:
-    type: "string"
-    description: "Specifies a directory containing migration scripts. When set, the\
-      \ ddlFilePaths configuration option is ignored."
+    description: "Username used to establish the connection."
 ```
 </details>
 
-Sample configuration in VDB file:
-```yaml
-- name: mydb
-  dataSourceType: PORTABLE_LOCAL
-  configObject:
-      dataSourceName: mydb-portable
-      databaseName: mydb-portable
-      userName: sa
-      token: [REDACTED]
-      maxConnectionPoolSize: 5
-      minConnectionPoolSize: 1
-      maxConnectionIdleMilliseconds: 7200000
-      maxConnectionLifeTimeMilliseconds: 14400000
-      cache:
-        enabled: false
-        ttlSeconds: 43200
-      allowBruteForceOperations: false
-      filePath: /some/path
-      filePassword: [REDACTED]
-      ddl: |
-        CREATE TABLE IF NOT EXISTS MyTable...
-  schema:
+This VDB configuration creates `/var/lib/kubling/portable/local.mv.db` using
+the Kubling DDL in `local.ddl`:
+
+```yaml copy
+dataSources:
+  - name: "local"
+    dataSourceType: "PORTABLE_LOCAL"
+    configObject:
+      dataSourceName: "local"
+      filePath: "/var/lib/kubling/portable"
+      userName: "sa"
+      token: "{{ PORTABLE_DB_PASSWORD }}"
+      useKublingDDL: true
+      schemaManagement: "VALIDATE"
+      DDLFilePaths:
+        - "bundle:local.ddl"
+    schema:
       type: PHYSICAL
       properties:
         importer.schemaName: PUBLIC
         importer.useFullSchemaName: "false"
         importer.useCatalogName: "false"
-      cacheDefaultStrategy: CACHE
 ```
+
+`filePath` is the directory; `dataSourceName` is the database file basename.
+Keep both stable across restarts and give each database exclusive writable
+ownership.
 
 ### Limitations
 As this data source is based on H2, some limitations apply. For more information, check [H2's official documentation](https://www.h2database.com/html/advanced.html#limits_limitations).
@@ -192,11 +226,69 @@ As this data source is based on H2, some limitations apply. For more information
   If you plan to work with larger database files, we strongly suggest enabling local disk buffering (via the `buffer.useDisk` option in the application configuration). This allows Kubling to minimize memory usage and ensures more resources are available for the embedded H2 engine.
 </Callout>
 
+## Use Kubling DDL <Tag description={"v26.2+"} />
+
+With `useKublingDDL: true`, the definition in `configObject.ddl` or
+`configObject.DDLFilePaths` is the canonical schema. Kubling creates the
+physical tables and exposes the same definition to queries. Do not also
+supply `schema.ddl` or `schema.ddlFilePaths` in this mode.
+
+For example, `local.ddl` can contain:
+
+```sql copy
+CREATE FOREIGN TABLE ITEMS (
+    ID integer NOT NULL,
+    NAME string(128) NOT NULL,
+    PRIMARY KEY (ID)
+)
+OPTIONS (UPDATABLE TRUE);
+```
+
+See [Kubling DDL](/engine/ddl) for the definition syntax.
+
+### Schema management <Tag description={"v26.8+"} /> [#schema-management]
+
+`schemaManagement` controls how an existing database is compared with the
+canonical DDL at startup:
+
+| Mode | Behavior |
+| --- | --- |
+| `VALIDATE` (default) | Creates an empty schema. For an existing schema, requires a match and rejects differences without applying them. |
+| `MIGRATE_SAFE` | Applies supported non-destructive changes before making the Data Source available. |
+
+The safe migration policy supports these changes:
+
+| Supported | Requires an explicit migration |
+| --- | --- |
+| Add tables and nullable columns | Remove or rename tables or columns |
+| Add a required column with a safe literal default to populate existing rows | Add a required column without a safe default |
+| Add indexes, unique constraints and foreign keys | Change primary keys or existing constraint definitions |
+| Update comments and literal defaults, or allow nulls | Change column types or make an existing nullable column required |
+
+Existing rows must satisfy any new constraint. For example, adding
+`STATUS string(16) NOT NULL DEFAULT 'ACTIVE'` to the canonical definition
+allows `MIGRATE_SAFE` to populate existing rows. A rename is not inferred
+from an added and a removed column; use an explicit script instead.
+
+Back up the database and test changes against a copy before migrating
+important data. `MIGRATE_SAFE` is not a general-purpose destructive migration
+or rollback mechanism.
+
+<Callout type="warning">
+  Schema changes are blocked while native transactions await recovery or
+  Soft Transactions have pending operations. Restart with the previous schema
+  and complete [transaction recovery](/engine/tx/recovery) before retrying the
+  schema change. Do not delete transaction state to bypass this check.
+</Callout>
+
+Descriptors without `useKublingDDL` retain their native H2 DDL or explicit
+migration behavior; `schemaManagement` applies only to the canonical Kubling
+DDL mode.
+
 ## Schema migrations <Tag description={"v25.5+"} />
 
-Local H2 database schemas can be migrated using an embedded mechanism based on the battle-tested [Flyway](https://github.com/flyway/flyway).
-
-When `migrationDir` is specified, the engine performs a Flyway-based migration using the SQL files located in the given directory. For example:
+Use `migrationDir` for explicit, versioned SQL migrations. Kubling applies
+them through Flyway, using native H2 SQL rather than Kubling DDL.
 
 <FileTree>
   <FileTree.File name="bundle-info.yaml" />
@@ -210,93 +302,107 @@ When `migrationDir` is specified, the engine performs a Flyway-based migration u
   </FileTree.Folder>
 </FileTree>
 
-You can then reference the directory like this: `migrationDir: "bundle:migration"`.
+Configure the directory in the Portable Local `configObject`:
 
-### Audit Table
-
-Flyway requires a table to track migration state. For this purpose, Kubling automatically creates a table named `KUBLING_MIGRATION_AUDIT`, which **must not be modified externally**.
-
-<Callout type='info'>
-  Note that `ddlfilePaths` is ignored when `migrationDir` is used — the two mechanisms are mutually exclusive.
-
-  For stateful, non-ephemeral Kubling instances that rely on a local database, we strongly recommend using migrations instead of embedding schema creation logic in a single H2 DDL file.
-</Callout>
-
-### Recommendations
-
-Here are some best practices and useful notes when using Flyway-based migrations in Kubling:
-
-#### Use Versioned Files with Clear Naming
-Follow Flyway’s naming convention:
-`V<version_number>__<description>.sql`
-
-Examples:
-- `V1__create_tables.sql`
-- `V2__add_indexes.sql`
-- `V3__insert_initial_data.sql`
-
-This helps track schema evolution clearly and consistently.
-
-#### One Logical Change per Migration
-Keep each migration file focused on a single change (e.g., creating a table, adding a column).  
-This improves readability and makes it easier to troubleshoot if a migration fails.
-
-#### What Happens If a Migration Fails?
-- **Kubling will abort the engine initialization process and exit with an error message.**
-- Flyway stops the process immediately at the failing script.
-- Successful migrations remain applied.
-- The failing migration is not marked as executed and will be retried on the next engine startup.
-- **There is no automatic rollback**. If rollback is required, it must be defined inside the SQL script using transactional logic.
-
-#### No Manual Schema Changes
-Avoid modifying the database schema outside of migrations.  
-Manual changes may cause checksum errors or future migrations to fail.
-
-#### Do Not Modify the Audit Table
-The table `KUBLING_MIGRATION_AUDIT` is managed internally and must not be edited or cleared manually.
-
-#### Retrying a Failed Migration
-To retry:
-1. Fix the faulty migration file.
-2. Restart the engine.
-3. Flyway will reapply the failed script and continue with the sequence.
-
-Do **not** rename or remove the failing file, as this will break integrity checks.
-
-#### Test Before Production
-If running a stateful or non-ephemeral Kubling instance, always test migrations in a staging environment to avoid irreversible schema changes.
-
-#### Version Control Your Migrations
-Migration files are part of your application’s state. Always include them in version control to keep environments consistent.
-
-## Use Kubling DDL <Tag description={"v26.2+"} />
-
-Instead of writing H2-specific DDL definitions, schemas can also be defined using native [Kubling DDL syntax](/engine/ddl).
-
-This allows schema definitions to remain aligned with Kubling concepts and reduces dependency on database-specific syntax.
-
-Example configuration:
-
-```yaml
-dataSources:
-  - name: "portable_1"
-    dataSourceType: "PORTABLE_LOCAL"
-    configObject:
-      ...
-      useKublingDDL: true
-      ddlfilePaths:
-        - "bundle:full.sql"
-    schema:
-      type: "PHYSICAL"
-      properties:
-        catalog: "PORTABLE-1"
-        ...
+```yaml copy
+useKublingDDL: true
+schemaManagement: "VALIDATE"
+DDLFilePaths:
+  - "bundle:local.ddl"
+migrationDir: "bundle:migration"
 ```
 
-The referenced `full.sql` file must follow Kubling DDL syntax.
-
-During initialization Kubling automatically translates the definition into the underlying storage schema required by the data source engine.
-
-<Callout type='warning'>
-At the moment Kubling DDL cannot be combined with schema migrations. This limitation is expected to be addressed in future releases.
+<Callout type="info">
+  <Tag description={"v26.8+"} /> Explicit migrations and Kubling DDL can be
+  combined. Pending scripts run first, followed by canonical validation or
+  safe migration. For a rename, apply the rename in a script and update the
+  canonical DDL to describe the resulting schema.
 </Callout>
+
+With `useKublingDDL: false`, `migrationDir` replaces direct DDL initialization.
+
+- Name scripts `V<version>__<description>.sql` and keep them in version control.
+- Do not modify already applied scripts or the `KUBLING_MIGRATION_AUDIT` table.
+- When adding migrations to an existing database, ensure its migration history
+  describes the scripts already applied. Kubling does not automatically
+  baseline a non-empty database.
+- A failed migration stops initialization. Earlier changes may remain applied;
+  there is no automatic rollback. Inspect the database and migration history
+  before retrying, and test the complete upgrade against a copy first.
+
+## Native transaction options <Tag description={"v26.8+"} /> [#native-transaction-contracts]
+
+Use a [transaction scope](/engine/tx/native-scopes) to limit a connection to
+eligible Portable Local Data Sources. Each participating source must use
+Kubling DDL and physical tables, with Soft Transactions/MVCC disabled and
+native recovery enabled. The scoped profile does not accept additional
+`dataSourceProperties`, generated-value directives or custom physical mappings.
+
+For coherent read-only exports, independently enable snapshots in
+`configObject`:
+
+```yaml copy
+useKublingDDL: true
+readOnlySnapshotEnabled: true
+maxConnectionPoolSize: 5
+softTransactions:
+  enabled: false
+  mvcc:
+    enabled: false
+```
+
+`readOnlySnapshotEnabled` defaults to `false`. Only one source per VDB may
+enable it. Keep physical table and column names aligned with the Kubling DDL;
+quoted spellings of the same names are accepted, but remapped names, SQL
+expressions, native query overrides and added synthetic columns are excluded.
+
+Snapshots retain connections in an additional pool bounded by
+`maxConnectionPoolSize`. Snapshot-only use does not require transaction
+recovery. See [Consistent reads across queries](/engine/tx/read-only-snapshots)
+for Kubling JDBC driver activation, export examples and lifecycle limits.
+
+## File encryption <Tag description={"v26.8+"} /> [#file-encryption]
+
+Use `filePasswordEnv` in `configObject` to read the database file key from a
+process environment variable:
+
+```yaml copy
+filePasswordEnv: "KUBLING_PORTABLE_FILE_KEY"
+```
+
+The setting contains the variable's name, not the key itself. The variable
+must exist and its value must be non-blank and contain no spaces. `token`
+remains the separate database-user password. Do not combine `filePasswordEnv`
+with a non-empty `filePassword`. Existing literal `filePassword`
+configurations remain supported.
+
+Adding or changing a key does not encrypt an existing plaintext database or
+rotate its key. See [Storage encryption](/security/storage) for coverage, key
+delivery and existing-file precautions.
+
+## Backups <Tag description={"v26.8+"} /> [#backups]
+
+Enable full physical backups in `configObject`:
+
+```yaml copy
+backup:
+  repositoryPath: "/var/backups/kubling/portable-local"
+  retentionCount: 3
+softTransactions:
+  enabled: false
+  mvcc:
+    enabled: false
+```
+
+Backups are disabled without `repositoryPath`. The repository must not overlap
+the database directory. `retentionCount` defaults to `3` and must be positive.
+The backup profile requires Soft Transactions and simulated MVCC to be disabled
+for this Data Source, and its database user must have H2 administrative
+privileges.
+
+Kubling creates and verifies a full copy while the source remains open. A
+backup preserves the database's file encryption; it does not include other
+Data Sources or transaction recovery files.
+
+See [Data Source backups](/engine/admin/backups) for permissions, API calls,
+storage requirements and cold restore.
