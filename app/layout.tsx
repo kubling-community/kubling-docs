@@ -52,19 +52,18 @@ const footer = <Footer>Kubling Documentation</Footer>
 const banner = (
   <Banner dismissible={false}>
     <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
-      <span>Migration guides:</span>
+      <a
+        href="/security/communication#enabling-security"
+        className="underline underline-offset-4 hover:no-underline"
+      >
+        Kubling 26.8 transport TLS requirements →
+      </a>
       <a
         href="/engine/ds/db-data-sources#mariadb-data-source-mariadb-"
         className="underline underline-offset-4 hover:no-underline"
       >
         Migrate the deprecated <code>MYSQL</code> Data Source type to{' '}
         <code>MARIADB</code> →
-      </a>
-      <a
-        href="/cli/migration"
-        className="underline underline-offset-4 hover:no-underline"
-      >
-        KDV 26.3+ CLI migration →
       </a>
     </div>
   </Banner>

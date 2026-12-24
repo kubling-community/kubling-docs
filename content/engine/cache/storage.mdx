@@ -1,0 +1,80 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
+
+# Result cache storage <Tag description={"v26.8+"} />
+
+Reusable query results can use a dedicated local RocksDB database instead of
+sharing persistent storage with active query buffering. This gives completed
+results their own storage capacity and lifecycle.
+
+The option changes where result payloads are stored. Cache eligibility, TTLs,
+entry limits, session scope and invalidation still follow the
+[query result cache configuration](/engine/cache).
+
+## Enable isolated storage
+
+Merge this fragment into the application configuration:
+
+```yaml copy
+cache:
+  isolatedCacheDatabase:
+    enabled: true
+    directory: "/var/cache/kubling/query-results"
+    maxStorageSpace: 10737418240
+```
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Stores reusable result payloads in the isolated database. |
+| `directory` | Process working directory | Parent directory. Kubling creates `result_cache` underneath it. |
+| `maxStorageSpace` | `10737418240` bytes (10 GiB) | Maximum logical payload storage. Must be greater than zero. |
+
+In this example, the database is located at
+`/var/cache/kubling/query-results/result_cache`. Each process needs its own
+writable location. Never mount the same cache directory into two running
+instances.
+
+This is not a Data Source and does not expose tables through a VDB. It is also
+separate from the [RocksDB-backed Buffer Manager](/engine/buffer-manager),
+the [RocksDB Data Source](/engine/ds/rocksdb) and simulated MVCC storage.
+
+## Capacity
+
+Three limits serve different purposes:
+
+| Setting | What it bounds |
+| --- | --- |
+| `cache.maxEntries` | Entries in each Engine cache. |
+| `cache.maxMemorySizeMB` | Estimated logical result volume in each Engine cache, in MiB. |
+| `cache.isolatedCacheDatabase.maxStorageSpace` | Logical payload bytes stored in this process's isolated result database. |
+
+The isolated storage quota does not replace the entry or logical-size limits.
+It is not a filesystem quota or a total process memory limit. Leave disk space
+for database overhead and headroom for concurrent queries and other storage.
+
+Binary and large-object values are stored in chunks and can be streamed on
+cache hits. They remain subject to capacity limits; enabling this option does
+not make arbitrarily large results cacheable.
+
+## Restart and failure behavior
+
+The database is disposable cache state. Stale payloads are cleared on startup,
+and clean shutdown removes the database. Restarting Kubling produces a cold
+cache even when the directory is on a persistent volume.
+
+If the store is full or cannot represent a result, that result is served
+without being retained. If the database cannot be opened, Kubling continues
+without result caching until restart. This option must not turn a cache-storage
+problem into a dependency on cached data for query availability.
+
+<Callout type="warning">
+  Use a dedicated cache location, not a directory containing application data.
+  Cached results may contain sensitive data. Protect the volume and its access
+  permissions; transaction and cluster `filePasswordEnv` keys do not encrypt
+  these payloads. See [Storage encryption](/security/storage).
+</Callout>
+
+Isolated storage alone neither shares results nor coordinates invalidation
+with other instances. Use [cache coherence](/engine/cache/clustering) for
+ordered invalidations, and enable [shared results](/engine/cache/shared-results)
+separately when remote result reuse is useful.

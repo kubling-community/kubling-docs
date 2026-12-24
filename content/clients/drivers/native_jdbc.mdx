@@ -25,9 +25,15 @@ and published with the other
 <dependency>
     <groupId>com.kubling</groupId>
     <artifactId>kubling-client</artifactId>
-    <version>26.4</version>
+    <version>${kubling.version}</version>
 </dependency>
 ```
+
+Define `kubling.version` in your Maven build using the desired
+[Kubling JDBC client release](https://github.com/kubling-community/kubling-core/releases).
+Use a driver that implements the connection contracts required by your
+application; an older driver accepting a property name does not prove that it
+enforces the requested guarantee.
 
 ## Connect
 
@@ -60,6 +66,8 @@ jdbc:kubling:<vdb-name>[@mm[s]://<host>:<port>][;prop-name=prop-value]*
 | `ApplicationName`           | `string`  | Name of the client application; allows the administrator to identify the connections                                                                                                                                                                                                                                                                                                                                                               |
 | `FetchSize`                 |   `int`   | Size of the `resultset`; The default size if `500`. `0` indicates that the default should be used.                                                                                                                                                                                                                                                                                                                                                 |
 | `partialResultsMode`        | `boolean` | Accept valid incomplete rows from providers that support partial results. Default `false`.                                                                                                                                                                                                                                                                                                                                                         |
+| `transactionScope`          | `string`  | Exact, case-sensitive ID of a VDB-defined scope that limits which Data Sources this connection may access. Kubling must explicitly accept it. See [Limit transaction participants](/engine/tx/native-scopes). |
+| `readOnlySnapshot`          | `string`  | `off` (default) or `required`. Required mode keeps reads on one Data Source at the same database state and fails if unavailable. See [Consistent reads across queries](/engine/tx/read-only-snapshots). |
 | `user`                      | `string`  | User name                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `password`                  | `string`  | User credential                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `version`                   | `integer` | VDB version                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -70,6 +78,29 @@ jdbc:kubling:<vdb-name>[@mm[s]://<host>:<port>][;prop-name=prop-value]*
 | `loginTimeout`              | `integer` | The login timeout in seconds. Must be >= `0`, while `0` indicates no specific timeout, but other timeouts may apply. If a connection cannot be created in approximately the `timeout` number of seconds, connection attempt will fail and the session closed by Kubling. A default value `0` does not mean that the login will wait indefinitely, instead it is up the Session Manager to close the sessions when in login (authentication) phase. |
 | `reportAsViews`             | `boolean` | Indicates whether `DatabaseMetaData` must report views as `VIEW` table type. If `false` then views will be reported as `TABLE`. Default `true`.                                                                                                                                                                                                                                                                                                    |
 | `connectionPropsFilePath`   | `string`  | Path to the **client** connection properties file, also known as client settings. These properties are related to networking and transport, so please do not confuse with connection string (URL) properties listed in this table.                                                                                                                                                                                                                 |
+
+## Transaction options <Tag description={"v26.8+"} /> [#transaction-contracts]
+
+Both options below are selected on the application's connection to Kubling
+through this driver:
+
+- Use a [transaction scope](/engine/tx/native-scopes) to limit which Data
+  Sources the connection may use for native reads and writes. Inspect
+  acceptance through
+  `connection.unwrap(KublingConnection.class).getTransactionScopeCapabilities()`;
+  the driver's metadata then describes that connection's effective guarantees.
+- Use a [read-only snapshot](/engine/tx/read-only-snapshots) to keep several
+  queries on one Data Source at the same database state, for example during
+  an export. Check `getReadOnlySnapshotCapabilities()` and the acknowledged
+  `getReadOnlySnapshotId()` on the same public connection interface.
+
+A scope does not provide a snapshot. Guarantees established for selected
+Data Sources do not extend to an entire mixed VDB. An unknown isolation
+policy is not the same as transactions being disabled.
+
+A successful `setTransactionIsolation()` or `setReadOnly(true)` call does not
+establish either contract. The linked guides contain configuration, complete
+JDBC examples and failure-handling boundaries.
 
 ## System-table metadata <Tag description={"v26.7.1+"} />
 
@@ -152,7 +183,7 @@ the query causes the execution to fail instead of returning an incomplete
 result. See [Partial query results](/providers/partial-results) for the
 end-to-end policy.
 
-### Client networking properties file <Tag description={"v26.5+"} />
+### Client networking properties file <Tag description={"v26.5+"} /> [#client-networking-properties-file]
 
 The driver loads `/kubling-client-settings.properties` from the classpath by
 default. Set `connectionPropsFilePath` in the JDBC URL when the settings are

@@ -128,6 +128,15 @@ The POST endpoint preserves the same authentication, authorization, response
 fields and SQL error behavior without placing SQL text in the URL or requiring
 Base64 encoding.
 
+## Data Source backups <Tag description={"v26.8+"} /> [#data-source-backups]
+
+Create and list online backups of Portable Local and embedded RocksDB Data
+Sources. These operations require explicit administrative grants in the
+target VDB; SQL privileges alone are not sufficient.
+
+See [Data Source backups](/engine/admin/backups) for setup, API calls and cold
+restore procedures.
+
 ## Federation topology
 
 Use the [federation topology endpoint](/engine/admin/topology) to discover the

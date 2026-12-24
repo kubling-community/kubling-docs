@@ -1,0 +1,164 @@
+import { Callout, Tabs } from 'nextra/components'
+import Tag from '../../../component/Tag'
+
+# Data Source backups <Tag description={"v26.8+"} />
+
+Kubling can create and list online backups of individual Portable Local and
+embedded RocksDB Data Sources. Restore is a cold operation: stop the target
+instance before recovering its local data.
+
+| Data Source | Backup | Restore |
+| --- | --- | --- |
+| [Portable Local](/engine/ds/portable#backups) | Verified full database archive | Extract a verified archive into a separate empty destination. |
+| [RocksDB](/engine/ds/rocksdb#backups) | Incremental repository of committed relational state | Restore the latest backup at startup into an absent or empty storage path. |
+
+One Data Source backup is not a backup of the entire Kubling instance or a
+consistent recovery point across a federation. Other Data Sources,
+transaction journals, simulated MVCC and query buffers are not included.
+
+## Before creating a backup
+
+1. Configure `backup.repositoryPath` on the Data Source. Use a durable,
+   writable repository that does not overlap its live storage. For RocksDB,
+   dedicate a repository to each Data Source.
+2. Configure an [authentication delegate](/security/rbac#authentication-script-delegate)
+   and map an external role through
+   [`rbacAdminRoles`](/security/rbac#administrative-roles) in the target VDB.
+   Grant `backups.create` and/or `backups.list` as required.
+3. Check storage capacity and preserve the keys needed for recovery separately
+   from the backup files. See [Storage encryption](/security/storage).
+
+Portable Local backups additionally require Soft Transactions and simulated
+MVCC to be disabled for the source, a database user with H2 administrative
+privileges, and a local filesystem supporting file locks and atomic directory
+rename. Allow space for both the full archive and an extracted verification
+copy. A copy containing native transactions that still await recovery cannot
+be published as a backup.
+
+<Callout type="warning">
+  Backups contain the complete physical Data Source. SQL row and column
+  policies do not filter their contents. SQL roles and `superuserRole` do not
+  grant access to the backup APIs.
+</Callout>
+
+## Create and list backups
+
+The examples assume the deployment accepts bearer authentication:
+
+```shell copy
+export KUBLING_URL="https://kubling.example.com"
+export KUBLING_TOKEN="<access-token>"
+```
+
+Select the endpoint for the source type. Replace `Operations`, `1` and `local`
+with the exact VDB name, deployed VDB version and Data Source name:
+
+<Tabs items={['Portable Local', 'RocksDB']}>
+  <Tabs.Tab>
+    ```shell copy
+    export BACKUP_URL="$KUBLING_URL/api/v1/admin/portable-local/vdbs/Operations/versions/1/datasources/local/backups"
+    ```
+  </Tabs.Tab>
+  <Tabs.Tab>
+    ```shell copy
+    export BACKUP_URL="$KUBLING_URL/api/v1/admin/rocksdb/vdbs/Operations/versions/1/datasources/local/backups"
+    ```
+  </Tabs.Tab>
+</Tabs>
+
+Create a backup with `backups.create` permission:
+
+```shell copy
+curl --fail-with-body --request POST \
+  --header "Authorization: Bearer $KUBLING_TOKEN" \
+  "$BACKUP_URL"
+```
+
+List available backups with `backups.list` permission:
+
+```shell copy
+curl --fail-with-body \
+  --header "Authorization: Bearer $KUBLING_TOKEN" \
+  "$BACKUP_URL"
+```
+
+A successful POST returns one backup record; GET returns an array. Both use
+status `200` and include `id`, `createdAt` and `sizeBytes`. Portable Local also
+returns `sha256`, `h2Version` and `encrypted`; RocksDB returns `fileCount` and
+`catalogFingerprint`. Responses do not contain encryption keys.
+
+## Retention and verification
+
+`retentionCount` defaults to `3` and must be positive. Retention runs after a
+backup is created. Do not remove individual files from an incremental RocksDB
+repository: retained backups can share files.
+
+Portable Local verifies an isolated copy of the archive before publishing it.
+Listing and retention check archive size and checksum; invalid copies are
+excluded and left for inspection. A corrupted newer copy does not displace an
+older verified copy. Keep `database.zip` together with its
+`manifest.properties` file.
+
+Repository retention is not an off-host backup policy. Protect the repository
+against host or volume loss and rehearse recovery on the target filesystem.
+
+## Restore Portable Local
+
+There is no online restore endpoint or automatic overwrite of a live database.
+
+1. Stop the target Kubling instance and every other owner of the database.
+   Preserve the original file and descriptor before changing either.
+2. Select a completed backup directory and its matching manifest. Portable
+   Local partitions the repository by VDB, version, Data Source and physical
+   database path; retain this identity when locating older copies.
+3. Verify `database.zip` against the manifest's `sizeBytes` and `sha256`.
+   Check its recorded `h2Version` against the intended recovery environment;
+   do not assume arbitrary backend versions are interchangeable.
+4. Extract its single `.mv.db` member into a separate empty directory. Its
+   basename must match `configObject.dataSourceName`; point `filePath` at that
+   directory. Keep the original database untouched.
+5. If the archive is encrypted, supply the file key used for that backup and
+   its database-user credentials. Start with the matching schema, verify the
+   recovered rows, and only then return the instance to service.
+
+Changing today's file key does not change older archives. Checksum validation
+detects corruption, not the authenticity of an attacker-controlled repository.
+Protect both the repository and the matching keys.
+
+## Restore RocksDB
+
+1. Stop all owners of the target store and preserve its original directory.
+   Resolve pending Soft Transactions through the
+   [recovery procedure](/engine/tx/recovery) before restoring; do not erase
+   transaction journals to bypass this requirement.
+2. Confirm that the dedicated backup repository contains the copy to recover.
+   Choose an absent or empty `storagePath`, separate from the repository.
+3. Keep the corresponding DDL and repository configuration, and set
+   `backup.restoreLatestOnEmpty: true` in the Data Source's `configObject`.
+4. Start Kubling. It restores the latest backup and checks the catalog before
+   making the Data Source available. Verify the recovered rows and indexes
+   before returning it to service.
+
+A non-empty `storagePath` is never overwritten. A corrupt latest backup,
+incompatible catalog or leftover restore staging directory prevents recovery
+rather than silently replacing data. Preserve those artifacts for inspection
+before retrying.
+
+<Callout type="warning">
+  Confirm a backup exists before starting a recovery. With an absent or empty
+  backup repository, `restoreLatestOnEmpty` does not recover anything and
+  Kubling initializes a new store. The option defaults to `false`.
+</Callout>
+
+## Troubleshooting API requests
+
+| Status | Check |
+| --- | --- |
+| `401` | Configure user authentication and send accepted credentials. Anonymous or unconfigured access cannot manage backups. |
+| `403` | Grant the exact action and Data Source in this VDB version through `rbacAdminRoles`. Creating and listing are separate grants. |
+| `404` | The requested source is unavailable after authorization. Check its type and active deployment. |
+| `409` | Backups are not enabled. For Portable Local, also check a busy or closed backup service or native transactions awaiting recovery. |
+| `500` | Inspect server logs for storage, permissions, capacity or backup verification failures. |
+
+For field definitions and the running instance's API specification, use the
+[configuration reference](/schemas) and `/api/v1/openapi`.

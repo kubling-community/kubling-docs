@@ -1,4 +1,4 @@
-import Tag from '../../component/Tag'
+import Tag from '../../../component/Tag'
 import { Callout } from 'nextra/components'
 
 # Query result cache <Tag description={"v24.5.3+"} />
@@ -10,14 +10,28 @@ to read the source again. Caching is configured at three levels:
 2. a Data Source enables result caching and sets its default TTL
 3. schema and table policies decide which tables are eligible
 
-The cache is local to one Kubling process. It is not a copy of the source and
-does not provide cross-instance consistency.
+By default, the cache is local to one Kubling process. Optional cluster
+coordination and result sharing are configured separately; neither makes the
+cache an authoritative copy of the source.
 
 <Callout type="warning">
   Enable result caching only when its freshness policy is explicit. Changes
   made directly in a remote system are invisible to Kubling until the entry
   expires or an external process invalidates it.
 </Callout>
+
+## Storage and multi-instance options <Tag description={"v26.8+"} /> [#storage-and-multi-instance-options]
+
+These options are independent of the Data Source and table policies below:
+
+| Need | Option |
+| --- | --- |
+| Separate reusable result storage from active query buffering | [Isolated result storage](/engine/cache/storage) |
+| Coordinate invalidation between instances without sharing payloads | [Cache coherence](/engine/cache/clustering) |
+| Reuse an eligible result computed by another instance | [Shared query results](/engine/cache/shared-results), on top of coherence and isolated storage |
+
+All three options are disabled by default. Enabling storage or clustering
+does not enable caching for a Data Source that has it disabled.
 
 ## Enable caching for a Data Source
 
@@ -111,8 +125,8 @@ sampled payload across the complete result row count. Entries that do not have
 a usable result-size estimate still receive a non-zero capacity charge.
 
 <Callout type="info">
-  `maxMemorySizeMB` bounds estimated logical result volume. It is not a JVM
-  heap limit and it does not include storage owned by the
+  `maxMemorySizeMB` bounds estimated logical result volume. It is not a process
+  memory limit and it does not include storage owned by the
   [Buffer Manager](/engine/buffer-manager). Size estimation also adds work when
   an entry is stored.
 </Callout>
@@ -153,8 +167,17 @@ result entries in this header:
 Kubling-Cache-Invalidated-Entries: 3
 ```
 
-The endpoints invalidate result entries only; they do not clear prepared
-plans. When disabled, the endpoints return `404`.
+The count describes entries removed on the receiving instance, not across the
+cluster. A successful request can return `0` when no matching local entries
+remain. The endpoints invalidate result entries only; they do not clear
+prepared plans. When disabled, the endpoints return `404`.
+
+<Tag description={"v26.8+"} /> When [shared query results](/engine/cache/shared-results)
+are enabled, the endpoint first orders invalidation of the matching shared
+dependencies, then clears its local entries. `200` confirms that ordering,
+not that every other instance has already replayed the event. `503` means the
+shared invalidation could not be confirmed; do not treat it as a successful
+purge.
 
 <Callout type="warning">
   Enabling manual invalidation adds state-changing endpoints to the HTTP
@@ -162,12 +185,19 @@ plans. When disabled, the endpoints return `404`.
   to trusted automation.
 </Callout>
 
-### Multiple Kubling instances
+### Multiple Kubling instances <Tag description={"v26.8+"} /> [#multiple-kubling-instances]
 
-Invalidation and cache contents are process-local. If several Kubling
-instances can serve the same VDB, send the invalidation to every instance or
-use a TTL that tolerates independent expiry. Kubling does not broadcast cache
-invalidation between instances.
+Without clustering, both results and invalidation are process-local.
+[Cache coherence](/engine/cache/clustering) lets participating instances apply
+ordered invalidations for mutations executed through Kubling. Remote caches
+converge through periodic replay, not an instantaneous broadcast barrier.
+
+For changes made outside Kubling, TTLs or an explicit change signal are still
+required. If shared results are disabled, the manual HTTP endpoint clears only
+the receiving instance, even when coherence is enabled. Send that purge to
+every relevant instance or use bounded TTLs. With shared results enabled, the
+ordered invalidation described above also covers the matching shared
+dependencies; remote local caches still converge through replay.
 
 ## Observe cache behavior
 
@@ -181,7 +211,10 @@ backing cache.
 | VDB activation fails | Check table `cache` values and Data Source or table TTLs |
 | Frequent `cause=size` removals | Compare current entries and logical size with both configured limits |
 | Frequent `cause=expired` removals | Confirm that the TTL matches the required freshness window |
-| Stale results differ between instances | Confirm that invalidation reached every Kubling process |
+| Stale results differ between instances | Check coherence replay if enabled, or confirm that manual invalidation reached every instance |
+
+For clustered deployments, see the
+[coherence and shared-result metrics](/observability/metrics#cache-coherence-metrics).
 
 The complete application and Data Source field definitions are available in
 the [configuration schemas](/schemas).

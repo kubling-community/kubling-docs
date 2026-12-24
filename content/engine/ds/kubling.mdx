@@ -10,6 +10,9 @@ catalog to clients.
 `KUBLING` is a [database data source](/engine/ds/db-data-sources), so it
 supports passthrough mode and additional-column configuration.
 
+See the [Kubling Data Source configuration](/schemas#kubling-data-source-configuration)
+for connection and topology-discovery settings.
+
 ## When to use independent instances
 
 - Separate operational or security boundaries between data domains
@@ -18,8 +21,9 @@ supports passthrough mode and additional-column configuration.
 - Compose a higher-level VDB without moving the underlying data
 
 <Callout type='info'>
-  A federation of Kubling instances is not a cluster. Runtime state such as
-  cache entries remains private to each instance.
+  A federation link does not enable cluster coordination or share runtime
+  state. Configure [clustering](/engine/clustering) separately when instances
+  need coordinated behavior, such as shared Soft Transaction row locks.
 </Callout>
 
 ## Topology discovery <Tag description={"v26.7+"} />
@@ -36,11 +40,20 @@ dataSources:
       dataSourceName: "warehouse-kubling"
       serverAddress: "warehouse.internal"
       serverPort: 35482
+      isSecure: true
+      connectionPropsFilePath: "/etc/kubling/federation-client.properties"
       databaseName: "Warehouse"
       userName: "{{ KUBLING_FEDERATION_USER }}"
       token: "{{ KUBLING_FEDERATION_TOKEN }}"
       managementEndpoint: "https://warehouse.internal:8282"
 ```
+
+`isSecure: true` selects TLS for the query connection. The remote instance must
+enable TLS on its [native transport](/security/communication#configure-transports).
+Mount the referenced [client networking properties
+file](/clients/drivers/native_jdbc#client-networking-properties-file) and its
+truststore in the instance that defines this Data Source. The truststore must
+trust the remote server's certificate.
 
 Without `managementEndpoint`, the data source remains queryable but the
 topology API reports the link as not discoverable.

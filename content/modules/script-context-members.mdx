@@ -562,22 +562,23 @@ An `object` used to exchange authentication and session-establishment informatio
 
 | Function                          | Description                                                                                                                            |
 |-----------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| `authenticationSource : string`   | Indicates which transport or entry point initiated the authentication request. Possible values include `SOCKET_TRANSPORT` and `HTTP`.  |
+| `authenticationSource.value() : string` | Returns the entry point: `SOCKET_TRANSPORT`, `HTTP` or `GRPC`. |
 | `userName : string`               | Contains the username provided by the remote client during session initialization.                                                     |
 | `credentials : string`            | Contains the credentials (such as a password or token) provided by the remote client during session initialization.                    |
 | `metadata : object`               | Contains metadata associated with the authentication request. For HTTP-based authentication, this object includes the request headers. |
-| `httpAuthenticationType : string` | Indicates the HTTP authentication mechanism detected by the engine. See below for details.                                             |
+| `httpAuthenticationType.value() : string` | Returns the detected HTTP authentication mechanism, or `null` outside HTTP authentication. See below for details. |
 | `trust()`                         | Accepts the authentication request and allows the remote client to establish a persistent session.                                     |
 | `bad()`                           | Rejects the authentication request due to invalid credentials or authentication failure.                                               |
 | `bad(message : string)`           | Same as `bad()`, but allows a custom reason message to be returned to the remote client.                                               |
 | `locked()`                        | Rejects the authentication request because the user is locked or disabled.                                                             |
 | `locked(message : string)`        | Same as `locked()`, but allows a custom reason message to be returned to the remote client.                                            |
-| `addPrincipal(name : string)`     | Associates a principal with the authenticated session.                                                                                 |
+| `addPrincipal(name : string)`     | Adds a verified principal. For an HTTP Bearer login without a supplied username, the principal establishes the authenticated identity. It does not replace a username already supplied by a client. |
 | `addRole(name : string)`          | Associates a role with the authenticated session.                                                                                      |
 
 #### HTTP Authentication Type Detection
 
-When authentication is initiated through the HTTP transport, Kubling attempts to infer the authentication mechanism used by the remote client and exposes the result through `auth.httpAuthenticationType`.
+When authentication is initiated through HTTP, read
+`auth.httpAuthenticationType.value()` for the detected mechanism.
 
 The detected type reflects how credentials or identity information were presented to the engine, independently of whether the authentication request is ultimately accepted or rejected.
 
@@ -590,6 +591,92 @@ Possible values are:
 | `MTLS`    | Authentication information was derived from a mutually authenticated TLS session.      |
 | `API_KEY` | The request contains an API key recognized by the configured authentication initiator. |
 | `NONE`    | No recognizable HTTP authentication mechanism was detected.                            |
+
+### `security.jwt` <Tag description={"v26.8+"} /> [#securityjwt]
+
+Available only during authentication evaluation, alongside `auth` and the
+common members. It performs no network access and does not assign roles or
+accept a session. See [JWT authentication](/security/jwt) for a complete
+verification and role-mapping example.
+
+`security` is a reserved global binding in this context. An application
+variable with that name remains accessible as `contextVars.security`.
+
+| Method | Result |
+| --- | --- |
+| `verify(token, jwkOrJwks, options)` | Verified claims as an object, or an error. Accepts a trusted JWK or JWKS as a JSON object or JSON string. |
+| `sign(claims, privateKey, options)` | A compact signed JWT. Claims are a JSON object or JSON string; keys must come from trusted private configuration. |
+| `decodeUnverified(token)` | `{ verified: false, header, claims }` without signature or claim verification. Never use it to authorize a caller. |
+
+#### Verification options
+
+| Option | Requirement | Meaning |
+| --- | --- | --- |
+| `algorithms` | Required | `RS256` or `ES256`, as a string or a non-empty list of allowed algorithms. |
+| `issuer` | Required | A string or non-empty list of accepted issuers, matched against `iss`. |
+| `audience` | Required | A string or non-empty list of accepted audiences. At least one must match the token's string or list-valued `aud`. |
+| `requiredClaims` | Optional | A string or non-empty list of claims that must be present and non-null. Custom claim types and values still require script policy. |
+| `clockSkewSeconds` | Optional, default `0` | Clock allowance from `0` to `300` seconds. |
+
+Registered claim types are checked. Present `iss`, `sub` and `jti` must be
+non-blank strings; `aud` must be a non-blank string or non-empty string list;
+`exp`, `nbf` and `iat` must be numeric dates in seconds. Present time claims
+are checked even if they are absent from `requiredClaims`. Require `exp`
+explicitly when the policy demands expiration.
+
+Verification uses `kid`, when present, to select one compatible supplied key.
+Unknown or ambiguous selections fail. Key type, declared algorithm, signing
+use and permitted operations must agree with the requested operation. RSA
+keys must have 2048–8192 bits; ES256 uses P-256. Token-provided URLs and embedded
+keys are not sources of trust.
+
+#### Signing options and keys
+
+| Option | Requirement | Meaning |
+| --- | --- | --- |
+| `algorithm` | Required | `RS256` or `ES256`. |
+| `keyId` | Optional | Sets `kid`. If a private JWK already declares a key ID, an explicit value must agree with it; otherwise its existing ID is retained. |
+
+`privateKey` accepts a private JWK object, a private JWK JSON string or an
+unencrypted PKCS#8 PEM string. Signing does not add expiration, issuer,
+audience or other application claims. Set them explicitly and keep signing
+keys out of request credentials, descriptors and logs.
+
+For example, an authentication script can create a short-lived assertion for
+a separate integration:
+
+```js copy
+const now = Math.floor(Date.now() / 1000);
+const assertion = security.jwt.sign({
+  iss: contextVars.ASSERTION_CLIENT_ID,
+  sub: contextVars.ASSERTION_CLIENT_ID,
+  aud: contextVars.ASSERTION_AUDIENCE,
+  iat: now,
+  exp: now + 60
+}, contextVars.ASSERTION_PRIVATE_KEY, {
+  algorithm: "RS256",
+  keyId: contextVars.ASSERTION_KEY_ID
+});
+```
+
+Supply the `ASSERTION_*` values through trusted configuration; omit `keyId`
+when no key ID is used. The receiving system defines any additional assertion
+requirements. This operation does not perform an OAuth exchange or call
+`auth.trust()`.
+
+#### Input limits and errors
+
+| Input | Limit |
+| --- | --- |
+| Compact token | 65,536 characters |
+| JSON or key document | 262,144 characters |
+| JSON nesting | 16 levels |
+| Supplied JWKS | 64 keys |
+
+Invalid inputs, unsupported options, failed verification or failed signing
+raise a sanitized error without token/key values or underlying exception
+causes. Do not expose credentials through a script's own error messages.
+`decodeUnverified()` returns untrusted data even when decoding succeeds.
 
 ## Endpoint Script
 

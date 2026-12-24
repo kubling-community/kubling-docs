@@ -1,0 +1,146 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
+
+# Limit transaction participants <Tag description={"v26.8+"} />
+
+A VDB can expose PostgreSQL business tables alongside a Kubernetes provider,
+but their transaction guarantees are not necessarily the same. A business
+application can limit its connection to PostgreSQL so Kubling can validate
+native transaction guarantees for that selected source.
+
+Define the allowed Data Sources as a **transaction scope**. When the
+application selects that scope on its connection to Kubling, queries cannot
+access sources outside the declared set. In this example, a query involving
+Kubernetes is rejected, even when that dependency is behind a view or a
+semantic query. Ordinary connections can still use the other sources.
+
+A scope defines which Data Sources may participate; it does not hold their
+data at one point in time. It is also not a security role: the application's
+existing data access permissions still apply.
+
+## Configure a scope
+
+Add `transactionScopes` to the VDB descriptor. Replace `business` with the
+exact name of an existing Data Source:
+
+```yaml copy
+transactionScopes:
+  - id: "business-writes"
+    dataSources: ["business"]
+```
+
+Scope IDs are case-sensitive and must be unique and non-blank. A scope needs
+at least one Data Source, with no duplicate names. Kubling checks the declared
+sources and deployed schema during startup; an invalid scope prevents startup
+rather than accepting weaker guarantees.
+
+The Portable Local and PostgreSQL profiles have these requirements:
+
+| Data Source | Scope boundary | Configuration |
+| --- | --- | --- |
+| [Portable Local](/engine/ds/portable#native-transaction-contracts) | One or more qualifying Portable Local Data Sources | Kubling DDL, physical tables, disabled Soft Transactions and simulated MVCC. |
+| [PostgreSQL](/engine/ds/db-data-sources#postgresql-transaction-contracts) | One PostgreSQL Data Source, without a second resource | PostgreSQL 17 or later, physical tables, disabled Soft Transactions/MVCC and prepared-transaction capacity. |
+
+Enable native transaction recovery in the application configuration and keep
+its state file on durable storage:
+
+```yaml copy
+softTransactions:
+  transactionManager:
+    recovery:
+      enabled: true
+      stateFilePath: "/var/lib/kubling/transaction-coordinator.db"
+```
+
+These recovery settings also serve native transactions. They do not require
+enabling Soft Transactions on the participating Data Sources. See
+[Timeouts and recovery](/engine/tx/recovery) for storage ownership and recovery
+procedures.
+
+## Select the scope with the Kubling JDBC driver [#select-the-scope-through-jdbc]
+
+The application selects `transactionScope` when connecting to Kubling through
+the [Kubling JDBC driver](/clients/drivers/native_jdbc#transaction-contracts).
+Use a driver release that implements this option. The public gRPC API does
+not yet expose scope selection.
+
+Supply the Kubling server URL and application credentials through
+`KUBLING_JDBC_URL`, `KUBLING_USER` and `KUBLING_PASSWORD`. This example assumes
+the scope allows `business.ORDERS` with columns `ID` and `AMOUNT`:
+
+```java copy
+import com.kubling.jdbc.KublingConnection;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.Properties;
+
+var props = new Properties();
+props.setProperty("user", System.getenv("KUBLING_USER"));
+props.setProperty("password", System.getenv("KUBLING_PASSWORD"));
+props.setProperty("transactionScope", "business-writes");
+
+try (var connection = DriverManager.getConnection(
+        System.getenv("KUBLING_JDBC_URL"), props)) {
+    var kubling = connection.unwrap(KublingConnection.class);
+    var scope = kubling.getTransactionScopeCapabilities().orElseThrow(
+            () -> new SQLException("The transaction scope was not accepted"));
+    if (!"business-writes".equals(scope.getId())) {
+        throw new SQLException("Unexpected transaction scope");
+    }
+
+    connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+    connection.setAutoCommit(false);
+    try {
+        try (var update = connection.prepareStatement(
+                "UPDATE business.ORDERS SET AMOUNT = ? WHERE ID = ?")) {
+            update.setInt(1, 200);
+            update.setInt(2, 1);
+            update.executeUpdate();
+        }
+        connection.commit();
+    } catch (SQLException failure) {
+        try {
+            connection.rollback();
+        } catch (SQLException rollbackFailure) {
+            failure.addSuppressed(rollbackFailure);
+        }
+        throw failure;
+    }
+}
+```
+
+Kubling must accept the exact requested scope. The Kubling JDBC driver's
+metadata then reports the connection's effective isolation guarantees. These
+profiles advertise `READ_COMMITTED`; unsupported isolation selections fail
+rather than silently using another level.
+
+<Callout type="info">
+  A scope limits participation, not changes made by other sessions.
+  `READ_COMMITTED` can observe newer commits between statements. For an export
+  whose queries must share the same database state, use a
+  [read-only snapshot](/engine/tx/read-only-snapshots).
+</Callout>
+
+## Enforcement and lifetime
+
+- Dependencies outside the scope are rejected before Data Source execution,
+  including dependencies behind views and semantic queries. RBAC still
+  applies to every admitted operation.
+- The admitted physical schemas cannot use added synthetic columns,
+  generated-value directives, native query overrides or custom mutation plans.
+  Arbitrary procedures, query functions, scoped `UPSERT` and user atomic blocks
+  are outside this profile.
+- A PostgreSQL scope cannot be combined with a second PostgreSQL, Portable
+  Local or other resource. The profile does not advertise writable
+  `SERIALIZABLE` or a federated snapshot.
+- The selected scope is fixed for the underlying connection to Kubling. If
+  the application uses a connection pool, keep its connections partitioned by
+  scope; changing a properties object does not retarget an existing connection.
+- A changed deployment or lost session can invalidate the negotiated scope and
+  prepared statements. Close the invalid connection and establish a new one;
+  do not automatically replay mutations or downgrade to an unscoped connection.
+
+An unscoped mixed VDB can still execute transactions, but a supported subset
+does not establish an isolation guarantee for the whole VDB. A successful
+isolation setter/getter round trip is not evidence of such a guarantee.

@@ -1,0 +1,207 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../component/Tag'
+
+# Clustering <Tag description={"v26.8+"} />
+
+Clustering coordinates selected runtime state across Kubling instances. Soft
+Transactions can use it to share row locks when several instances write to the
+same Data Sources. The same private transport also supports
+[cache coherence](/engine/cache/clustering) and optional
+[shared query results](/engine/cache/shared-results). Each feature is enabled
+separately. Clustering is disabled by default.
+
+It is separate from data federation:
+
+| Mechanism | Purpose |
+| --- | --- |
+| [Kubling Data Source](/engine/ds/kubling) | Query another instance's VDB through a federation link. |
+| Cluster coordination | Coordinate runtime decisions between instances, such as ownership of Soft Transaction row locks. |
+
+The cluster uses a private gRPC listener with mutual TLS. This listener is not
+the public client gRPC endpoint or a provider endpoint. It does not replicate
+business data, distribute query execution or transfer an active client
+transaction to another instance.
+
+## Members and coordinators
+
+Every member has a stable, unique `instanceName` and the same `clusterId`.
+Members contact each other through the statically configured `clustering.seeds`
+list. Use stable DNS names and list every participating instance, including
+members that are not coordinators.
+
+Soft Transaction **coordinators** persist and replicate lock decisions. Other
+members send lock operations to the coordinator leader without storing a local
+copy of that consensus state. Coordinators can also serve application queries.
+
+The coordinator list must contain an odd number of distinct instance names,
+each with a matching seed entry. For example:
+
+| Instance | Private address | Soft Transaction role |
+| --- | --- | --- |
+| `node-a` | `node-a.internal` | Coordinator and query-serving member |
+| `node-b` | `node-b.internal` | Coordinator and query-serving member |
+| `node-c` | `node-c.internal` | Coordinator and query-serving member |
+| `worker-1` | `worker-1.internal` | Query-serving member, not a coordinator |
+
+A lock decision requires a majority of coordinators. With three coordinators,
+two must be available and able to communicate. Adding query-serving members
+does not change that majority.
+
+## Configure the cluster
+
+### Prepare identities, TLS and storage
+
+Before enabling clustering:
+
+1. Assign each member a persistent `instanceName` and a reachable private
+   address. Keep the same identity across restarts.
+2. Provide each instance with a PEM certificate chain, its private key and the
+   CA certificates trusted for other members. Its identity must support both
+   server and client authentication. The certificate must identify
+   that instance's configured seed address in a Subject Alternative Name
+   (SAN). A certificate Common Name alone is not sufficient. For a DNS seed,
+   include the exact DNS name; for an IP seed, include an IP SAN.
+3. Allow private cluster traffic between members. The default listener port is
+   `50151`. Restrict it to the participating instances, not public clients.
+4. Give each coordinator its own durable coordination file. Each instance
+   executing Soft Transactions also needs its own durable transaction journal.
+   Never share either file between running instances.
+5. Deploy matching VDB names and versions, Data Source configurations and
+   physical table metadata for the resources using clustered Soft Transactions.
+   A member with an incompatible resource identity cannot share their locks.
+
+Cache-only deployments use the same identity, transport and storage preparation,
+then enable [cache coherence](/engine/cache/clustering#configure-coherence)
+instead of the Soft Transaction configuration below. The two features have
+independent coordinator lists and can run separately or together.
+
+Mutual TLS is required for this private transport; there is no plaintext
+cluster mode. Its PEM settings are separate from the public transport's
+`sslConfig`.
+
+### Enable clustered Soft Transactions
+
+Merge this fragment into the application configuration for `node-a`. It uses
+the four-member example above and does not replace the rest of the instance's
+configuration:
+
+```yaml copy
+instanceName: "node-a"
+
+clustering:
+  enabled: true
+  clusterId: "operations-eu"
+  stateFilePath: "/var/lib/kubling/cluster.db"
+  transport:
+    bindAddress: "0.0.0.0"
+    portNumber: 50151
+    advertiseAddress: "node-a.internal"
+    tls:
+      certificateChainFilePath: "/etc/kubling/tls/node-a.crt"
+      privateKeyFilePath: "/etc/kubling/tls/node-a.key"
+      trustedCaCertificatesFilePath: "/etc/kubling/tls/cluster-ca.crt"
+  seeds:
+    - instanceName: "node-a"
+      address: "node-a.internal"
+      portNumber: 50151
+    - instanceName: "node-b"
+      address: "node-b.internal"
+      portNumber: 50151
+    - instanceName: "node-c"
+      address: "node-c.internal"
+      portNumber: 50151
+    - instanceName: "worker-1"
+      address: "worker-1.internal"
+      portNumber: 50151
+
+softTransactions:
+  enabled: true
+  transactionsDBPath: "/var/lib/kubling/soft-transactions.db"
+  clustering:
+    enabled: true
+    coordinators:
+      - "node-a"
+      - "node-b"
+      - "node-c"
+```
+
+Use the same `clusterId`, seed list and coordinator list on every member.
+Change `instanceName`, `advertiseAddress` and the certificate/key paths for
+each instance. The file paths may be identical inside separate containers,
+but their volumes must be instance-specific.
+
+If the externally reachable port differs from the listening port, set
+`transport.advertisePort` and use that port in the instance's seed entry.
+Its seed address and port must match its advertised endpoint. Each seed name
+is the `instanceName` expected from that peer, not an arbitrary label.
+
+Both `clustering.enabled` and `softTransactions.clustering.enabled` must be
+enabled. The first opens the common coordination transport; the second uses
+it for Soft Transaction locks. The `worker-1` configuration keeps both enabled
+and the same coordinator list, but does not open a local coordinator file for
+this feature.
+
+These settings do not replace each Data Source's
+`configObject.softTransactions` settings or its
+[row identity requirements](/engine/tx/identity). Participants that use
+[native transactions](/engine/tx/intro#native-transactions) continue to rely on
+their source's isolation, not clustered Soft Transaction locks.
+
+The coordination file and transaction journal support independent file keys.
+See [Storage encryption](/security/storage) for `filePasswordEnv`, key delivery
+and recovery precautions. For the complete field reference, see
+[Schemas](/schemas).
+
+### Start and check the deployment
+
+Start the coordinators with their persistent storage available, then the other
+members. Before admitting application writes, check peer connectivity and
+compatibility diagnostics and ensure a coordinator majority is available.
+
+In a test environment, hold a Soft Transaction that mutates a known row through
+one member, then attempt a conflicting mutation through another. The second
+mutation must be rejected before reaching the source. After the first
+transaction completes and releases its locks, the row can be acquired again.
+See [Row locking](/engine/tx/rowlocking) for the underlying behavior.
+
+## Failure and recovery
+
+| Condition | Behavior and action |
+| --- | --- |
+| No coordinator majority | Mutations needing a clustered lock are rejected. Restore quorum; Kubling does not fall back to per-instance locks. |
+| Peer cannot join | Check the cluster ID, seed identity and advertised endpoint, private reachability, certificate SAN and trusted CA. |
+| Incompatible lock resources | Compare VDB names/versions, effective Data Source configuration and physical table/column/key metadata across members. Pointing at the same endpoint is not sufficient. |
+| Lock request times out | Its outcome may be uncertain. A timeout does not prove that no lock was committed, so do not treat it as permission to write through another path. |
+| Coordinators restart | Committed locks are restored from their durable coordination files. Keep those files with the same cluster and instance identities. |
+| Transaction outcome remains unresolved | Preserve the originating instance's journal and coordinator state. Follow [transaction recovery](/engine/tx/recovery) rather than clearing files to bypass locks. |
+
+Committed locks do not expire on a lease. A paused instance or a client timeout
+does not release them. Locks remain until the owning transaction's completion
+or recovery resolves them. A completed transaction's release may remain pending
+while coordination is unavailable and is retried when it can be confirmed.
+
+Coordinator membership is static and belongs to the persisted cluster state.
+Changing `clusterId`, coordinator identities or the coordinator list is an
+operational migration, not a way to reset locks or a routine rolling
+configuration change. Plan it with writes stopped and outstanding ownership
+resolved. Do not delete coordination state to force a new majority.
+
+## Protection boundaries
+
+<Callout type="warning">
+  Every competing writer must use the same compatible coordination domain.
+  Direct writes to the source, another Kubling cluster or a member using only
+  local locks are outside this protection. Clustering does not prevent those
+  writers from changing the physical data.
+</Callout>
+
+Use one canonical Data Source identity for competing mutations. Independently
+declared VDB, schema or Data Source aliases of the same backend are not
+automatically treated as the same resource. Static and JavaScript routers keep
+the selected destination's identity; a shared backend address alone does not
+unify separately declared aliases.
+
+Clustered locks extend the conflict boundary of
+[Soft Transactions](/engine/tx/model). They do not turn compensation into native
+rollback, create a federation-wide snapshot or make external side effects
+atomic.

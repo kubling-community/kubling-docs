@@ -19,6 +19,10 @@ persists batches that no longer fit the in-memory working set.
   durable application database.
 </Callout>
 
+<Tag description={"v26.8+"} /> [Isolated result storage](/engine/cache/storage)
+lets reusable results use a separate database and quota. It does not replace
+the Buffer Manager or change the buffering needed by an active query.
+
 ## Configure memory and spill <Tag description={"v26.7+"} />
 
 Buffer settings belong to the application configuration:

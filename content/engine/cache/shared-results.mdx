@@ -1,0 +1,153 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
+
+# Shared query results <Tag description={"v26.8+"} />
+
+Shared results let one Kubling instance reuse an eligible query result computed
+by another. Lookup proceeds in this order:
+
+1. **Local cache (L1):** reuse an eligible result retained by this instance.
+2. **Shared cache (L2):** ask the result's assigned owner or configured replicas.
+3. **Data Source:** execute the query when no usable cached result is available.
+
+The shared cache is optional and disposable. It is useful for repeated,
+expensive reads when remote reuse costs less than reading the source again.
+It is not a durable database or an availability replacement for the source.
+
+## Prerequisites
+
+Each participant needs:
+
+- the [private cluster transport](/engine/clustering) with mutual TLS and stable identities
+- [cache coherence](/engine/cache/clustering) with compatible coordinator membership and source metadata
+- [isolated local result storage](/engine/cache/storage)
+- compatible Kubling executables, deployed VDBs and effective authorization context
+
+Coherence coordinators order invalidation decisions. **Payload owners** store
+the reusable results. These are separate roles and use independent lists.
+
+## Configure owners and storage
+
+For example, `node-a`, `node-b` and `node-c` can all coordinate coherence, while
+only `node-b` and `node-c` are payload owners. All three can serve queries.
+Merge this fragment into each participant's existing cluster configuration:
+
+```yaml copy
+cache:
+  isolatedCacheDatabase:
+    enabled: true
+    directory: "/var/cache/kubling/local-results"
+    maxStorageSpace: 10737418240
+  clustering:
+    enabled: true
+    coordinators:
+      - "node-a"
+      - "node-b"
+      - "node-c"
+    sharedResults:
+      enabled: true
+      owners:
+        - "node-b"
+        - "node-c"
+      replicas: 1
+      directory: "/var/cache/kubling/shared-results"
+      maxStorageSpace: 1073741824
+```
+
+Use the same owners and replica count on every participant. Every owner must
+be a configured cluster member. Unlike coordinator membership, the owner list
+does not need an odd number of instances. `replicas: 1` requests one additional
+copy beyond the primary owner; it requires at least two owners.
+
+Each result has a deterministic primary owner and replica assignments. If an
+assigned node is unavailable, Kubling can try its configured replicas, then
+fall back to the source. It does not broadcast the lookup to every member or
+silently reassign ownership because a peer is unavailable. A configured replica
+is not a guarantee that its copy was successfully stored or remains present.
+
+The example creates separate `result_cache` and `shared_result_cache`
+subdirectories. Give every instance its own writable locations, including
+instances that are not payload owners and may stage transfers. Do not overlap
+shared storage with local result storage or active query buffering. Contents
+are disposable across restart, so durable volumes do not make results durable.
+
+<Callout type="warning">
+  Owners receive query-result data, which may be sensitive. Choose trusted
+  instances, protect their volumes and restrict the private cluster network.
+  The coordination file's encryption key does not encrypt cached payloads.
+</Callout>
+
+## Which results can be shared?
+
+Sharing requires more than identical SQL text. Kubling checks the deployment,
+source identities, query dependencies and effective authorization context.
+Enabling L2 does not grant another user access to a cached result.
+
+| Workload or configuration | L2 behavior |
+| --- | --- |
+| Eligible deterministic reads against equivalent remote sources | May reuse and publish shared results, subject to cost and capacity checks. |
+| Active transactions, temporary tables or session-dependent data | Bypasses L2. |
+| Non-deterministic queries or an execution context whose equivalence cannot be established | Bypasses L2. |
+| Different executable builds or deployments | Uses separate result partitions or bypasses L2 when identity cannot be established. |
+| Routed, scripted or node-local Data Sources | Bypasses L2. |
+
+Source identity can currently be established for remote gRPC providers using
+plaintext or server TLS, and static PostgreSQL or MariaDB connections. Provider
+connections using client certificates, loopback/local addresses and database
+connections with additional `dataSourceProperties` conservatively bypass L2.
+Do not weaken transport security or remove required connection properties just
+to obtain shared-cache hits.
+
+Use the same packaged executable across participants intended to share results.
+Different architectures or differently packaged executable bytes do not share
+the same result partition merely because their release number matches.
+
+## Limits and admission
+
+These settings belong under `cache.clustering.sharedResults`:
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Enables shared results; requires clustering, coherence and isolated local storage. |
+| `owners` | Empty | Non-empty list of distinct stable member names that can own payloads. |
+| `replicas` | `0` | Additional assigned copies; must be non-negative and less than the owner count. |
+| `directory` | `kubling-shared-cache` under the process working directory | Parent of the ephemeral `shared_result_cache` database. |
+| `maxStorageSpace` | `1073741824` bytes (1 GiB) | Logical payload storage per instance, including staged transfers. Must be positive. |
+| `maxEntrySize` | `67108864` bytes (64 MiB) | Encoded entry limit, including large objects. Must be positive, no larger than 1 GiB and no larger than `maxStorageSpace`. |
+| `maxEntries` | `1024` | Owner entry limit, from `1` to `65536`. |
+| `timeoutMillis` | `3000` | Lookup or publication deadline, from `1` to `300000` milliseconds. |
+| `maxConcurrentTransfers` | `4` | Concurrent payload operations per instance, from `1` to `64`. |
+| `maxTtlMillis` | `60000` | Shared-entry TTL ceiling, from `1` to `86400000` milliseconds. |
+| `minSourceDurationMillis` | `20` | Minimum observed source execution duration for publication, from `0` to `86400000` milliseconds. |
+| `estimatedTransferMiBPerSecond` | `100` | Estimated effective transfer throughput, from `1` to `1000000` MiB/s. Used for admission cost estimates. |
+
+The shared TTL cannot extend the result's remaining freshness window. Source
+and table TTLs remain effective, and local cache capacity is still controlled
+by the [ordinary cache limits](/engine/cache#application-scope-and-capacity).
+
+Publication also compares observed source execution time with estimated
+transfer and encoding costs. Passing `minSourceDurationMillis` alone does not
+guarantee admission. Start with defaults and measure the same representative
+workload before changing thresholds, replicas or concurrency.
+
+## Failure, freshness and invalidation
+
+A full store, oversized entry, saturated transfer limit, timeout, incompatible
+peer or missing result causes cache bypass or a miss, not reliance on stale
+shared data. Binary and large-object payloads transfer in bounded chunks.
+
+[Coherence replay](/engine/cache/clustering#what-other-instances-observe) still
+governs remote L1 invalidation. An L2 check does not create an instantaneous
+read-after-write barrier. Direct source changes still need explicit
+invalidation/change signals or bounded TTLs.
+
+The [manual invalidation endpoints](/engine/cache#invalidation) order matching
+shared dependency invalidation before clearing the receiving instance's L1.
+If that ordering cannot be confirmed, the endpoint returns `503` and that
+process disables L2 until restart. Queries continue without using L2; resolve
+the coordination problem before restarting to re-enable it.
+
+Use [shared-result metrics](/observability/metrics#shared-result-metrics) to
+check hits, rejection, transfer saturation and local storage use. No particular
+hit rate or speedup is guaranteed. Per-query L2 attribution is not available in
+the Performance Tracer; use the dedicated metrics for this feature.

@@ -72,7 +72,9 @@ function anchorsFromSource(source) {
     const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line)
     if (!match) continue
 
-    const text = headingText(match[2])
+    // Nextra supports stable heading anchors with the [#custom-id] suffix.
+    const explicitId = match[2].match(/\s*\[#([^\]]+)\]\s*$/)?.[1]
+    const text = explicitId || headingText(match[2])
     if (text) anchors.add(slugger.slug(text))
   }
 

@@ -190,7 +190,7 @@ Following directives work only in Database Data Sources
 A Database Data Source that translates and adapts queriers to `POSTGRESQL`.
 
 ### Configuration
-Uses the [Standard DB Data Source Configuration.](/schemas#standard-db-data-source-configuration)
+Uses the [PostgreSQL Data Source Configuration](/schemas#postgresql-data-source-configuration).
 
 Sample configuration in VDB file:
 ```yaml
@@ -209,11 +209,69 @@ Sample configuration in VDB file:
 When no DDL is defined and there are `importer` properties, the engine automatically creates all the `FOREIGN` tables that match the import strategy.<br/>
 In this specific sample all the `TABLES` of the schema `PUBLIC` will have a local Kubling `TABLE`.
 
+### Native transaction options <Tag description={"v26.8+"} /> [#postgresql-transaction-contracts]
+
+PostgreSQL Data Sources can opt into
+[scopes that limit transaction participants](/engine/tx/native-scopes) and
+[snapshots for consistent read-only queries](/engine/tx/read-only-snapshots).
+These options require PostgreSQL 17 or later, a single configured server and
+disabled Soft Transactions and simulated MVCC.
+
+Add snapshot settings to `configObject`, or to the source configuration file
+referenced by `config`:
+
+```yaml copy
+readOnlySnapshotEnabled: true
+maxConnectionPoolSize: 5
+softTransactions:
+  enabled: false
+  mvcc:
+    enabled: false
+```
+
+`readOnlySnapshotEnabled` defaults to `false`. Only one physical source per
+VDB may enable snapshots. The snapshot uses an additional pool bounded by
+`maxConnectionPoolSize` and the same PostgreSQL target and database user as
+ordinary access.
+
+The admitted schema must describe physical tables, without added synthetic
+columns, generated values, native query overrides or custom mutation plans.
+`NAMEINSOURCE` may map logical names to simple or safely quoted physical
+identifiers, including schema-qualified table names:
+
+```sql copy
+CREATE FOREIGN TABLE ORDERS (
+    ID integer NOT NULL OPTIONS (NAMEINSOURCE '"Order Id"'),
+    AMOUNT integer OPTIONS (NAMEINSOURCE '"Order Amount"'),
+    PRIMARY KEY (ID)
+)
+OPTIONS (NAMEINSOURCE '"business data"."Order Rows"', UPDATABLE TRUE);
+```
+
+This maps existing PostgreSQL objects; it does not create them. SQL
+expressions are not physical identifiers. Connection properties are limited
+to supported TLS, timeout and transport settings; custom connection factories,
+session SQL, failover routing and target/user overrides are outside the
+profile. Use explicit identifiers rather than changing the session's
+`search_path`.
+
+For scoped writes, enable Kubling's
+[native transaction recovery](/engine/tx/native-scopes#configure-a-scope),
+configure PostgreSQL with `max_prepared_transactions` greater than zero and
+give the source account access to recover its prepared transactions. A
+PostgreSQL scope admits only this one Data Source, not another database or
+provider alongside it.
+
+Snapshot-only use does not require a write scope, recovery or PostgreSQL
+prepared-transaction capacity. It retains a physical read-only view, not a
+federated snapshot or writable `SERIALIZABLE` guarantee. Concurrent physical
+schema changes are outside both profiles.
+
 
 ## MariaDB Data Source (`MARIADB`) <Tag description={"v26.7.2+"} />
 
 Use `MARIADB` for MariaDB and compatible MySQL servers. It uses the
-[Standard DB Data Source Configuration](/schemas#standard-db-data-source-configuration),
+[MariaDB Data Source Configuration](/schemas#mariadb-data-source-configuration),
 with `dataSourceType` set to `MARIADB`.
 
 <Callout type="warning">

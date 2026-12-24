@@ -126,21 +126,15 @@ blindly rewriting them. See the [26.5 naming
 migration](/naming-migration#error-identifier-migration).
 
 ## Contexts
-All log entries include a context, which indicates the module emitting the entry. In the log line, this context appears enclosed in square brackets, like this:
+
+Each log entry includes a context identifying the component that emitted it.
+The context appears in square brackets, as shown in this excerpt:
 
 ```shell
 04-11-2025 11:35:19.469 INFO  - [INST>METRICS] Enabling OpenTelemetry.
 04-11-2025 11:35:19.525 INFO  - [INST>TRACING] Tracing enabled: using OTLP exporter -> http://0.0.0.0:4318/v1/traces
 04-11-2025 11:35:19.560 INFO  - [CORE] Loading VDB <<Azure>>
 04-11-2025 11:35:19.560 INFO  - [CORE] Loading Data Source <<app_delegate>>
-04-11-2025 11:35:19.875 WARN  - [CORE] WARNING! Native Protocol is marked as SECURE but no SSL configuration is specified. Ignoring.
-04-11-2025 11:35:19.875 WARN  - [CORE] WARNING! No authentication delegation informed in the Bundle, all connections will be accepted by default.
-04-11-2025 11:35:19.971 INFO  - [CORE] << Kubling Data Virtualization Engine  v25.6 Started >>
-04-11-2025 11:35:19.972 INFO  - [CORE] HTTP API Services and Observability on port 8282
-04-11-2025 11:35:19.972 INFO  - [CORE] DB Native UNSECURED protocol started on 0.0.0.0:35482
-04-11-2025 11:35:19.972 INFO  - [CORE] SQL: Maximum Thread Pool Size: 25 | Maximum Waiting Queue Capacity: 10
-04-11-2025 11:35:19.972 INFO  - [CORE] HTTP: Maximum Thread Pool Size: 100 | Maximum Waiting Queue Capacity: 50
-04-11-2025 11:35:19.972 INFO  - [CORE] Soft TX DB: //kubling-stx.db
 ```
 
 When logs are sent via OpenTelemetry, the context is added as an attribute you can use for filtering:

@@ -16,50 +16,29 @@ It can also be employed for various operational tasks such as storing instance-r
 </Callout>
 
 ## Configuration
-Uses the Standard DB Data Source Configuration.
+See the [Embedded In-Memory configuration](/schemas#embedded-in-memory-data-source-configuration).
+File storage settings (`filePath` and `filePassword`) do not apply to this
+Data Source.
 <details>
 <summary>InMemory Source configuration</summary>
 
 ```yaml
+---
 type: "object"
-id: "schema:kubling:model:vdb:sources:BaseDatabaseSourceConfig"
+id: "schema:kubling:model:vdb:sources:EmbeddedInMemSourceConfig"
 properties:
-  dataSourceName:
-    type: "string"
-    description: "Internal Engine data source name."
-  serverAddress:
-    type: "string"
-    description: "Address of the remote data source."
-  serverPort:
-    type: "integer"
-    description: "Port where the remote data source is listening for connections."
-  databaseName:
-    type: "string"
-    description: "Remote Data Base name."
-  userName:
-    type: "string"
-    description: "Username used to establish the connection."
-  token:
-    type: "string"
-    description: "Token or password used to establish the connection."
-  maxConnectionPoolSize:
-    type: "integer"
-    description: "Maximum number of connections the Engine will open. Default: 5"
-  minConnectionPoolSize:
-    type: "integer"
-    description: "Minimum number of connections the Engine will keep open. Default:\
-      \ 1"
-  maxConnectionIdleMilliseconds:
-    type: "integer"
-    description: "Maximum time in milliseconds a connection can live in the pool without\
-      \ being used. Once reached, the connection is closed and removed from the pool.Default:\
-      \ 7200000ms (2 hours)"
-  maxConnectionLifeTimeMilliseconds:
-    type: "integer"
-    description: "Maximum time in milliseconds a connection can live in the pool.\
-      \ Once reached, the connection is closed and removed from the pool. In case\
-      \ of pool size is less than minConnectionPoolSize after the removal, a new fresh\
-      \ connection is created.Default: 14400000ms (4 hours)"
+  DDLFilePaths:
+    type: "array"
+    description: "Allows to run multiple DDL, loaded from external file paths, in\
+      \ the REMOTE data source once the connection is established."
+    items:
+      type: "string"
+  allowBruteForceOperations:
+    type: "boolean"
+    description: "Allows the engine to perform Update and Delete operations using\
+      \ all fields as a fallback when no other way to identify rows is available.\
+      \ It is only useful when Kubling's side generated fields are present in the\
+      \ condition clause of the operation, otherwise the operations are pushed as-is."
   cache:
     type: "object"
     id: "schema:kubling:connectors:translation:model:CacheDataSourceConfig"
@@ -72,12 +51,55 @@ properties:
         type: "integer"
         description: "The time-to-live (TTL) for cache entries, in seconds. Default\
           \ is 43,200 seconds (12 hours)."
-  allowBruteForceOperations:
+  contributesToHealth:
     type: "boolean"
-    description: "Allows the engine to perform Update and Delete operations using\
-      \ all fields as a fallback when no other way to identify rows is available.\
-      \ It is only useful when Kubling's side generated fields are present in the\
-      \ condition clause of the operation, otherwise the operations are pushed as-is."
+    description: "Indicates whether this data source contributes to the engine's overall\
+      \ health status. When set to true, if this data source is not healthy, the engine\
+      \ will be marked as unhealthy. Otherwise, the health status of this data source\
+      \ is ignored in the overall assessment."
+  dataSourceName:
+    type: "string"
+    description: "Internal Engine data source name."
+  dataSourceProperties:
+    type: "object"
+    additionalProperties:
+      type: "string"
+  databaseName:
+    type: "string"
+    description: "Remote Data Base name."
+  ddl:
+    type: "string"
+    description: "Allows to run a DDL in the REMOTE data source once the connection\
+      \ is established."
+  filePassword:
+    type: "string"
+  filePath:
+    type: "string"
+    description: "Path to file where to store the database."
+  maxConnectionIdleMilliseconds:
+    type: "integer"
+    description: "Maximum time in milliseconds a connection can live in the pool without\
+      \ being used. Once reached, the connection is closed and removed from the pool.Default:\
+      \ 7200000ms (2 hours)"
+  maxConnectionLifeTimeMilliseconds:
+    type: "integer"
+    description: "Maximum time in milliseconds a connection can live in the pool.\
+      \ Once reached, the connection is closed and removed from the pool. In case\
+      \ of pool size is less than minConnectionPoolSize after the removal, a new fresh\
+      \ connection is created.Default: 14400000ms (4 hours)"
+  maxConnectionPoolSize:
+    type: "integer"
+    description: "Maximum number of connections the Engine will open. Default: 5"
+  minConnectionPoolSize:
+    type: "integer"
+    description: "Minimum number of connections the Engine will keep open. Default:\
+      \ 1"
+  serverAddress:
+    type: "string"
+    description: "Address of the remote data source."
+  serverPort:
+    type: "integer"
+    description: "Port where the remote data source is listening for connections."
   softTransactions:
     type: "object"
     id: "schema:kubling:model:vdb:sources:SoftTransactionsSourceGeneralConfig"
@@ -88,6 +110,23 @@ properties:
           \ are captured and applied at transaction boundaries (prepare/commit), without\
           \ requiring the underlying system to provide transactional guarantees. Defaults\
           \ to false."
+      mvcc:
+        type: "object"
+        description: "Enables the simulated MVCC engine for the data source. Defaults\
+          \ to disabled."
+        id: "schema:kubling:model:vdb:sources:MVCCSimConfig"
+        properties:
+          dbBasePath:
+            type: "string"
+            description: "Optional path to the RocksDB directory used to store MVCC\
+              \ state locally. If not provided, Kubling will allocate an isolated\
+              \ temporary directory."
+          enabled:
+            type: "boolean"
+            description: "Enables the MVCC simulation layer. When enabled, Kubling\
+              \ maintains transaction-local visibility using versioned records. Rows\
+              \ inserted, deleted or updated inside the transaction will override\
+              \ values returned by the remote data source. Defaults to false."
       strategy:
         type: "string"
         description: "Defines how soft transactions should be handled for this data\
@@ -99,41 +138,17 @@ properties:
         enum:
         - "IMMEDIATE_OPERATION"
         - "DEFER_OPERATION"
-      mvcc:
-        type: "object"
-        id: "schema:kubling:model:vdb:sources:MVCCSimConfig"
-        description: "Enables the simulated MVCC engine for the data source. Defaults\
-          \ to disabled."
-        properties:
-          enabled:
-            type: "boolean"
-            description: "Enables the MVCC simulation layer. When enabled, Kubling\
-              \ maintains transaction-local visibility using versioned records. Rows\
-              \ inserted, deleted or updated inside the transaction will override\
-              \ values returned by the remote data source. Defaults to false."
-          dbBasePath:
-            type: "string"
-            description: "Optional path to the RocksDB directory used to store MVCC\
-              \ state locally. If not provided, Kubling will allocate an isolated\
-              \ temporary directory."
-  contributesToHealth:
-    type: "boolean"
-    description: "Indicates whether this data source contributes to the engine's overall\
-      \ health status. When set to true, if this data source is not healthy, the engine\
-      \ will be marked as unhealthy. Otherwise, the health status of this data source\
-      \ is ignored in the overall assessment."
-  dataSourceProperties:
-    type: "object"
-    additionalProperties:
-      type: "string"
-  ddl:
+  token:
     type: "string"
-    description: "Allows to run a DDL in the REMOTE data source once the connection\
-      \ is established."
-  ddlfilePaths:
-    type: "array"
-    items:
-      type: "string"
+    description: "Token or password used to establish the connection."
+  useKublingDDL:
+    type: "boolean"
+    description: "Indicates that the provided DDL should be interpreted using the\
+      \ Kubling DDL syntax instead of native H2. When enabled, Kubling will translate\
+      \ the schema definition into H2-compatible DDL before execution. "
+  userName:
+    type: "string"
+    description: "Username used to establish the connection."
 ```
 </details>
 
@@ -150,7 +165,7 @@ Sample configuration in VDB file:
     minConnectionPoolSize: 1
     maxConnectionIdleMilliseconds: 7200000
     maxConnectionLifeTimeMilliseconds: 14400000
-    ddlfilePaths:
+    DDLFilePaths:
       - /path/to/some.ddl
   translatorConfig: /path/to/some-config.yaml
   schema:

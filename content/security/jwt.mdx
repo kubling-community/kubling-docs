@@ -1,0 +1,283 @@
+import { Callout } from 'nextra/components'
+import Tag from '../../component/Tag'
+
+# JWT authentication <Tag description={"v26.8+"} />
+
+Authentication delegates can use `security.jwt` to accept identities established
+by an external login, or to sign assertions needed when calling an identity
+system.
+
+## Use cases
+
+An application using single sign-on (SSO) with an identity provider such as
+Google can pass a token to Kubling instead of asking the user for another
+password. The authentication delegate validates that token and maps the
+verified identity to Kubling roles. If permissions depend on organization
+groups, the delegate can query the identity system for membership before
+assigning roles.
+
+<details>
+<summary>Example: Google sign-in</summary>
+
+The application completes Google sign-in and sends the OIDC ID token to a
+Kubling HTTPS endpoint as a Bearer credential. This example grants
+`ROLE_READER` only to users from one configured Google Workspace domain.
+
+Supply `GOOGLE_OIDC_CLIENT_ID`, `GOOGLE_WORKSPACE_DOMAIN` and `GOOGLE_JWKS`
+through trusted application variables. The audience is the application's
+Google OAuth client ID, not `kubling`. `GOOGLE_JWKS` contains Google's public
+signing keys, maintained through a trusted key-refresh process.
+
+```js copy
+try {
+  if (auth.authenticationSource.value() !== "HTTP" ||
+      auth.httpAuthenticationType.value() !== "BEARER") {
+    throw new Error("HTTP Bearer token required");
+  }
+
+  const clientId = contextVars.GOOGLE_OIDC_CLIENT_ID;
+  const claims = security.jwt.verify(auth.credentials, contextVars.GOOGLE_JWKS, {
+    algorithms: ["RS256"],
+    issuer: ["https://accounts.google.com", "accounts.google.com"],
+    audience: clientId,
+    requiredClaims: ["sub", "exp", "iat", "email_verified", "hd"],
+    clockSkewSeconds: 30
+  });
+
+  if (claims.email_verified !== true ||
+      claims.hd !== contextVars.GOOGLE_WORKSPACE_DOMAIN ||
+      (claims.azp != null && claims.azp !== clientId) ||
+      (Array.isArray(claims.aud) && claims.aud.length > 1 && claims.azp !== clientId)) {
+    throw new Error("Identity not admitted");
+  }
+
+  const principal = "google:" + claims.sub;
+  if (auth.userName != null && auth.userName !== principal) {
+    throw new Error("Requested identity does not match the token");
+  }
+  auth.addPrincipal(principal);
+  auth.addRole("ROLE_READER");
+  auth.trust();
+} catch (error) {
+  auth.bad("Invalid token");
+}
+```
+
+The signed `hd` claim restricts the organization; an email address suffix is
+not a substitute. When present, `azp` must identify the configured client; it
+is required here for tokens with multiple audiences.
+
+This example uses domain membership, not group-based permissions. For a group
+policy, resolve allowed membership separately before assigning roles. Map
+`ROLE_READER` to the required [VDB permissions](/security/rbac#data-roles).
+The application remains responsible for the browser sign-in flow and any
+required nonce validation.
+
+</details>
+
+Services and agents can also authenticate with signed API tokens. Integrations
+that require outbound signed assertions can create them with `sign()`.
+
+`verify()` proves a token meets the supplied verification policy. `sign()`
+creates a different token using a trusted private key. Neither performs a
+browser login, fetches keys, calls a directory or decides roles by itself.
+
+The following delegate accepts a signed API access token intended for Kubling.
+Adapt the token type, issuer, audience, required claims and role mapping to
+your identity system and application's policy. A valid signature alone does
+not make a token acceptable for the requested access.
+
+## Configure the delegate
+
+Add the authentication script to your descriptor sources and reference it from
+`bundle-info.yaml`:
+
+```yaml copy
+authentication:
+  scriptFilePath: "auth/jwt-authenticator.js"
+```
+
+The path is relative to `bundle-info.yaml`. Build the descriptor using the
+normal [CLI workflow](/cli/build-deploy).
+
+Provide trusted verification settings through
+[application variables](/engine/properties):
+
+```yaml copy
+properties:
+  JWT_ISSUER: "https://identity.example.com/"
+  JWT_AUDIENCE: "kubling"
+```
+
+Also supply `JWT_JWKS` as a JSON string containing the trusted public JWK or
+JWKS. Obtain it from your identity system through a controlled configuration
+or key-distribution process. Do not accept verification keys, issuer, audience
+or allowed algorithms from the caller or from unverified token claims.
+
+## Verify before accepting a session
+
+Place this example in `auth/jwt-authenticator.js`. It accepts HTTP Bearer
+requests and tokens supplied as credentials through gRPC or the Kubling JDBC
+driver. It is a JWT-only policy; retain a separate, explicit validation path
+if the deployment must also accept passwords or other credential types.
+
+```js copy
+try {
+  const source = auth.authenticationSource.value();
+  if (source === "HTTP") {
+    if (auth.httpAuthenticationType.value() !== "BEARER") {
+      throw new Error("Bearer token required");
+    }
+  } else if (source !== "GRPC" && source !== "SOCKET_TRANSPORT") {
+    throw new Error("Unsupported authentication source");
+  }
+
+  const claims = security.jwt.verify(auth.credentials, contextVars.JWT_JWKS, {
+    algorithms: ["RS256"],
+    issuer: contextVars.JWT_ISSUER,
+    audience: contextVars.JWT_AUDIENCE,
+    requiredClaims: ["sub", "exp", "iat", "scope"],
+    clockSkewSeconds: 30
+  });
+
+  if (auth.userName != null && auth.userName !== claims.sub) {
+    throw new Error("Requested identity does not match the token");
+  }
+  if (typeof claims.scope !== "string" ||
+      !claims.scope.split(/\s+/).includes("kubling:read")) {
+    throw new Error("Required scope is missing");
+  }
+
+  auth.addPrincipal(claims.sub);
+  auth.addRole("ROLE_READER");
+  auth.trust();
+} catch (error) {
+  auth.bad("Invalid token");
+}
+```
+
+`verify()` returns claims only after signature and policy checks succeed. The
+example then checks its application-specific `scope` policy before adding the
+verified principal, assigning a role and accepting the session. Neither
+`kubling:read` nor `ROLE_READER` is built in; adapt that explicit mapping to your
+identity system and VDB roles.
+
+| Entry point | How the token reaches the delegate |
+| --- | --- |
+| Authenticated HTTP request | `Authorization: Bearer <token>` becomes `auth.credentials`, without the `Bearer` prefix. The script establishes the principal from verified claims. |
+| Public gRPC login | Supply the verified subject as the login username and the JWT as the credential. The source is `GRPC`. |
+| Kubling JDBC driver | Supply the verified subject as the username and the JWT as the password/credential. The source is `SOCKET_TRANSPORT`. |
+
+When a client supplies a username, adding a principal does not replace that
+requested identity. Keep the explicit subject comparison, or implement an
+equally explicit trusted mapping. Never accept a caller-selected username
+independently of the verified token.
+
+Use [transport TLS](/security/communication) or [HTTPS](/security/http) to
+protect credentials in transit. Do not place tokens in URLs or log tokens,
+private keys or complete authentication responses.
+
+### Map the role to permissions
+
+The authenticator returns external roles; VDB Data Roles grant permissions.
+For example, add this fragment to the VDB descriptor to map the example role
+to read access on the `inventory` schema:
+
+```yaml copy
+rbacDataRoles:
+  - name: "inventoryReaders"
+    roleNameMappings: ["ROLE_READER"]
+    permissions:
+      - resource: "inventory"
+        resourceType: "SCHEMA"
+        allowRead: true
+        allowCreate: false
+        allowUpdate: false
+        allowDelete: false
+```
+
+<Callout type="warning">
+  Authentication and authorization are separate. A VDB without Data Roles does
+  not gain restricted data access merely because a JWT is verified or a role
+  is returned. Configure [RBAC](/security/rbac) explicitly. Do not copy every
+  token claim or identity-system group directly into privileged Kubling roles.
+</Callout>
+
+## Claims and key policy
+
+`algorithms`, `issuer` and `audience` are required verification options. The
+helper supports `RS256` and `ES256`; choose the algorithms your issuer actually
+uses. Issuer and audience can be a string or a non-empty list of accepted
+values. A token must match an allowed issuer and at least one allowed audience.
+
+Present `exp`, `nbf` and `iat` claims are checked against the clock. Presence is
+a separate policy: include `exp` in `requiredClaims` when expiration is
+mandatory. The example also requires `sub`, `iat` and `scope`. Custom claims
+still need application-specific type and value checks.
+
+`kid` selects a compatible key from the supplied data. Unknown or ambiguous
+key selection fails. Keep a controlled key-refresh and rotation policy; the
+helper does not download replacements or follow token-provided key URLs.
+
+See the [JWT scripting reference](/modules/script-context-members#securityjwt)
+for key formats, signing, verification options and input limits.
+
+## Compose explicit HTTP calls
+
+If the integration retrieves verification keys over HTTPS, that is a separate
+`httpCli` operation. For example, this fragment obtains a JWKS from a fixed,
+trusted endpoint:
+
+```js copy
+const response = httpCli.execRequest(
+  httpCli.request()
+    .url(contextVars.JWT_JWKS_URL)
+    .method("GET")
+    .accept("application/json")
+    .timeout(5000)
+    .followRedirects(false)
+);
+if (response.statusCode !== 200) {
+  throw new Error("Verification keys unavailable");
+}
+const trustedKeys = response.content;
+```
+
+Use `trustedKeys` as the second argument to `verify()` in place of
+`contextVars.JWT_JWKS`, and include the HTTP call in the same rejection path as
+verification failures. Keep HTTPS certificate validation enabled. Configure
+the endpoint yourself; never derive it from a token's `jku` or `x5u` header.
+
+This fragment demonstrates retrieval, not a key-cache strategy. Refresh
+intervals, bounded key retention, outage handling and rotation remain the
+integration's responsibility. The
+[HTTP client reference](/modules/script-context-members#httpcli) describes
+timeouts, response limits and private CA configuration.
+
+OAuth token exchanges or directory lookups are likewise explicit HTTP calls,
+not effects of `verify()` or `sign()`. If an identity system requires a signed
+client assertion, `sign()` can create it from trusted claims and a privately
+supplied key; the script must then construct the provider's required request
+and validate its response. Signing a JWT does not authenticate a Kubling caller.
+
+## Session and failure boundaries
+
+- Verification applies when the authentication delegate runs. It does not add
+  automatic token renewal, revocation checks or token-expiry-driven session
+  termination.
+- Adding a new key does not establish a revocation policy for existing sessions.
+- A failed verification returns no claims and must not lead to `auth.trust()`.
+- `decodeUnverified()` is for inspection only, never for establishing identity,
+  assigning roles or selecting an untrusted key source.
+
+| Symptom | Check |
+| --- | --- |
+| Verification fails after key rotation | Trusted key distribution, the token's `kid`, duplicate key IDs and configured algorithms. |
+| A token without expiration was accepted | Require `exp` explicitly; checking a present claim does not make it mandatory. |
+| Time checks fail | Issuer and instance clocks, NumericDate values in seconds and the configured clock allowance. |
+| Login succeeds but data access is denied | The explicit role mapping and the VDB's Data Role permissions. |
+| The script cannot find `security.jwt` | It is available only during authentication evaluation, not in ordinary endpoint or Data Source scripts. |
+
+Helper errors deliberately omit token/key values and low-level parsing or
+cryptographic causes. Return a generic rejection and investigate configuration
+without echoing the submitted credentials.

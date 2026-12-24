@@ -1,4 +1,5 @@
 import { Callout } from 'nextra/components'
+import Tag from '../../../component/Tag'
 
 # Row locking
 
@@ -18,6 +19,19 @@ also applies to mutation paths outside an explicit client transaction. This
 prevents a non-transactional write from bypassing an active Soft Transaction's
 lock.
 
+### Across instances <Tag description={"v26.8+"} /> [#across-instances]
+
+By default, locks protect mutations handled by the same Kubling instance.
+Enable [clustered Soft Transactions](/engine/clustering) when several instances
+write to the same resources. Compatible members then share lock decisions
+through a coordinator majority, without falling back to local locks when that
+majority is unavailable.
+
+This protection requires a common Data Source identity and participation by
+every competing writer. Direct source writes and independently declared aliases
+are not automatically covered. See
+[Protection boundaries](/engine/clustering#protection-boundaries).
+
 ## Lifetime
 
 Inside a transaction, locks remain owned by the same participant until the
@@ -27,6 +41,9 @@ terminal path completes, including compensation where required.
 If a crash leaves a Soft Transaction outcome unresolved, its durable row locks
 are retained. Kubling does not release them and continue with an uncertain
 external state. See [Timeouts and recovery](/engine/tx/recovery).
+
+For clustered locks, a client timeout or an instance pause does not release
+committed ownership. The owning transaction must complete or be recovered.
 
 ## Conflict behavior
 

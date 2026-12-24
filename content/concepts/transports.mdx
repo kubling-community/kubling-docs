@@ -94,7 +94,10 @@ its behavior is compatible with the subset implemented by Kubling.
 
 Each transport is configured independently and can be enabled according to the requirements of the deployment.
 
-```yaml
+The following example uses plaintext for local development or an isolated test
+network:
+
+```yaml copy
 transports:
   grpc:
     enable: true
@@ -106,12 +109,18 @@ transports:
     enable: true
     bindAddress: "0.0.0.0"
     portNumber: 35482
+    secure: false
 
   pgProtocol:
     enable: true
     bindAddress: "0.0.0.0"
     portNumber: 35432
+    secure: false
 ```
+
+For a secure listener, set `secure: true` and supply `sslConfig`. `secure`
+defaults to `true`, and missing or invalid TLS configuration prevents startup
+when that transport is enabled. Set `enable: false` for unused listeners.
 
 `50051` is the default client gRPC port. Provider gRPC listeners commonly use
 the same default on a different host or container; they are independent

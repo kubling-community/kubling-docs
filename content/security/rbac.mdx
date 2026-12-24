@@ -1,4 +1,5 @@
 import Tag from '../../component/Tag'
+import { Callout } from 'nextra/components'
 
 # RBAC
 
@@ -14,8 +15,10 @@ This is because one of the most common, and sometimes troublesome, activities wh
 leveraging existing groups and roles from identity management systems (IAM) to avoid duplicating rules and creating isolated access policies within each system, 
 which could lead to security issues.
 
-It is important to highlight that Kubling does not have an internal IAM mechanism. 
-Therefore, it always relies on external systems to perform authentication/authorization as well as role reading.
+Kubling does not manage an internal IAM directory. An authentication delegate
+validates credentials or tokens from the chosen identity system and returns
+the session's identity and external roles. It can verify signed tokens locally
+or make explicit calls to that system; VDB roles define the data permissions.
 
 ## Data Roles
 
@@ -63,128 +66,120 @@ These roles are communicated via an authentication delegate, which is explained 
 When an operation is received via an open and valid session, the engine verifies the `rbacDataRoles` that must be applied to the query and checks whether the session has any of the required 
 roles defined in `roleNameMappings`.
 
-## Authentication Script Delegate
-As shown in the above diagram, the session manager evaluates an authentication/authorization delegate script. 
+## Administrative roles <Tag description={"v26.8+"} /> [#administrative-roles]
 
-### Authentication Source Awareness <Tag description={"v26.2+"} />
+Backup operations use `rbacAdminRoles`, defined separately from SQL Data Roles
+in each VDB descriptor:
 
-Authentication delegates receive contextual information about how the authentication request reached the Engine.
-
-This information is exposed through the `auth.authenticationSource` and `auth.httpAuthenticationType` context members, allowing the delegate to adapt authentication and authorization behavior depending on the transport and authentication mechanism involved.
-
-For example, a delegate may:
-- Accept `MTLS`-authenticated HTTP requests without password validation
-- Apply different role mappings for API key–based requests
-- Restrict privileged operations to native Engine transports
-- Enforce distinct policies for interactive versus machine-to-machine authentication flows
-
-This allows a single authentication delegate to centralize security decisions across multiple Engine entry points while preserving transport-specific semantics.
-
-Let's explore the following example:
-```js showLineNumbers copy
-if (auth.authenticationSource === "HTTP") {
-
-    // ------------------------------------------------------------
-    // Machine-to-machine API authentication
-    // ------------------------------------------------------------
-    if (auth.httpAuthenticationType === "API_KEY") {
-
-        const apiKey = auth.metadata["X-API-KEY"];
-
-        if (apiKey === contextVars.INTERNAL_API_KEY) {
-            auth.trust();
-            auth.addRole("ROLE_API");
-        } else {
-            auth.bad("Invalid API key.");
-        }
-
-    // ------------------------------------------------------------
-    // HTTP Basic authentication
-    // ------------------------------------------------------------
-    } else if (auth.httpAuthenticationType === "BASIC") {
-
-        if (auth.userName === "reader" &&
-            auth.credentials === "reader-pass") {
-
-            auth.trust();
-            auth.addRole("ROLE_ONLY_READ");
-
-        } else {
-            auth.bad();
-        }
-
-    } else {
-        auth.bad("Unsupported HTTP authentication mechanism.");
-    }
-
-} else if (auth.authenticationSource === "SOCKET_TRANSPORT") {
-
-    // ------------------------------------------------------------
-    // Native Engine transport authentication
-    // ------------------------------------------------------------
-    if (auth.userName === "sa") {
-
-        auth.trust();
-        auth.addRole("ROLE_FULL");
-
-    } else {
-        auth.bad();
-    }
-
-} else {
-
-    auth.bad("Unknown authentication source.");
-}
+```yaml copy
+rbacAdminRoles:
+  - name: "backupOperators"
+    roleNameMappings: ["BACKUP_OPERATOR"]
+    permissions:
+      - dataSources: ["local"]
+        actions: ["backups.list", "backups.create"]
 ```
 
-### `auth`
-The object injected into the context, used to exchange information between the script and the session manager.<br/>
-It contains the `userName` and `credentials` (password or token) informed by the remote client.<br/>
-For more information about the `auth` object, see [here](/modules/script-context-members#authenticationauthorization-script).
+The authenticator must return the external role `BACKUP_OPERATOR` for the
+caller. Role mappings and Data Source names are exact and case-sensitive;
+Kubling does not add a `ROLE_` prefix.
+
+`backups.list` allows listing copies; `backups.create` allows creating them.
+Neither action grants the other. Permissions apply only to the named Data
+Sources in that VDB version. Multiple permissions are additive, but actions
+from one permission do not extend to another permission's targets.
+
+Each administrative role needs a unique, non-blank `name`, non-empty
+`roleNameMappings` and at least one permission. Each permission must name
+existing Data Sources and supported actions; wildcard targets are not
+accepted. Invalid grants prevent startup.
+
+<Callout type="warning">
+  A physical backup contains the complete Data Source, not a copy filtered by
+  SQL row or column policies. Grant access only to identities authorized to
+  handle the entire database.
+</Callout>
+
+Backup APIs require configured user authentication and an explicit applicable
+grant. Omitting `rbacAdminRoles` denies access, even to a SQL superuser.
+`rbacDataRoles` and `superuserRole` do not grant backup permissions. An accepted
+Studio session is subject to the same checks.
+
+These actions protect the Portable Local and RocksDB backup APIs; they are
+not a blanket permission model for every administrative endpoint. See
+[Data Source backups](/engine/admin/backups) for the request workflow and
+authorization responses.
+
+## Authentication Script Delegate
+
+The descriptor's authentication delegate validates each login attempt and
+returns a trusted identity and external roles. It receives the
+[`auth` object](/modules/script-context-members#authenticationauthorization-script)
+and common scripting members such as
+[`httpCli`](/modules/script-context-members#httpcli).
+
+Keep this order in the delegate:
+
+1. Validate the submitted credentials against trusted identity data.
+2. Check any application-specific admission policy.
+3. Add the verified principal and the roles permitted by that policy.
+4. Call `auth.trust()` only after all checks succeed.
+
+Reject invalid credentials with `auth.bad()`. Use `auth.locked()` only when
+trusted identity information establishes that the account is disabled or
+locked. Never accept a login based solely on a supplied username or the
+presence of an authentication header.
+
+### Authentication Source Awareness <Tag description={"v26.2+"} /> [#authentication-source-awareness]
+
+Read `auth.authenticationSource.value()` to distinguish the entry point:
+
+| Source | Credential context |
+| --- | --- |
+| `HTTP` | `auth.httpAuthenticationType.value()` identifies Bearer, Basic, mutual TLS, API key or no recognized mechanism. |
+| `GRPC` | Credentials submitted through the public gRPC login. |
+| `SOCKET_TRANSPORT` | Credentials submitted through the native or PostgreSQL-compatible listener. |
+
+The detected mechanism is input to the policy, not proof that the caller is
+authenticated. Apply the validation required by that mechanism before
+accepting the session. See the
+[context reference](/modules/script-context-members#authenticationauthorization-script)
+for fields and method signatures.
 
 ### Principals
-You can add all the principals a credential has associations to.
-It is deprecated, only kept for compatibility and just informative, from version `24.5.1` it is marked for future removal.
 
-### State
-The script must inform the session manager whether the username and credentials received correspond to an existing subject in the IAM, by trusting them or not.<br/>
-The only way to accept the connection request and open a sessions is by trusting the `auth` object (line 6).
+Use `auth.addPrincipal()` for an identity established by credential or token
+verification. An HTTP Bearer request has no client-supplied username, so the
+verified principal provides the authenticated identity.
+
+When a client supplies a username, adding a principal does not replace it.
+Validate that the requested username matches the verified identity or an
+explicit trusted mapping.
 
 ### Roles
-Roles informed via `auth` will be kept at a session level, as shown in the diagram. 
-These roles will be matched against `rbacDataRoles.roleNameMappings` for each and every CRUD operations received by the session.
+
+Roles returned through `auth.addRole()` are retained with the session and
+matched against VDB `roleNameMappings`. Assign only the roles admitted by the
+delegate's policy. Returning a role does not create its Data Role permissions
+or administrative grants automatically.
+
+## JWT authentication <Tag description={"v26.8+"} /> [#jwt-authentication]
+
+Authentication scripts can use `security.jwt` to verify a signed token with
+trusted keys and an explicit issuer, audience and algorithm policy. The script
+still owns principal selection, role mapping and the decision to accept the
+session.
+
+See [JWT authentication](/security/jwt) for descriptor configuration, a complete
+delegate example, HTTP composition and session boundaries.
 
 ## Connect to an IAM
-In real, productive environments you will likely connect to an IAM system in order to login users and get their roles.
 
-In Kubling we use FusionAuth internally, so in our case it looks like the following:
+For password validation, directory lookups or membership resolution, use the
+[script HTTP client](/modules/script-context-members#httpcli) with a configured,
+trusted identity-system endpoint. Check the response status and validate the
+identity data before deriving roles or accepting the session.
 
-```js showLineNumbers
-loginWithId(loginRequest) {
-    var request = {
-        "url": contextVars.FUSIONAUTH_URL,
-        "method": 'POST',
-        ...
-        "body": JSON.stringify(loginRequest)
-    }
-    let resp = httpCli.exec(request);
-    if (resp.statusCode >= 400) {
-        throw new Error(resp.content);        
-    } else {
-        return JSON.parse(resp.content);        
-    }
-}
-
-let lReq = new LoginRequest();
-lReq.loginId = auth.userName;
-lReq.password = auth.credentials;
-
-let lRes = loginWithId(lReq);
-
-auth.trust();
-for (let gm of lRes.user.memberships) {
-    auth.addRole(gm.groupId);
-    ...
-}
-...
-```
+OAuth requests, key refresh, membership caching, revocation and session policy
+belong to the integration. Kubling does not infer those policies from the
+identity-system brand or from a successful HTTP response alone.
