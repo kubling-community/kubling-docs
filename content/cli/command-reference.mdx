@@ -3,9 +3,8 @@ import Tag from '../../component/Tag'
 
 # Command reference <Tag description={"KDV v26.3+"} />
 
-Use this page to choose a command and understand its result. Run
-`./kdv <group> <command> --help` for the exact options supported by the
-project-pinned CLI version.
+Run `./kdv <group> <command> --help` for the options supported by your
+project's CLI version.
 
 ## Common behavior
 
@@ -90,25 +89,33 @@ See [Build Modules](/cli/modules) for the project and publication workflow.
 
 | Command | Result |
 | --- | --- |
-| `cert create` | Creates server and client material for transport TLS or mutual TLS |
+| `cert create` | Creates server and client material for transport TLS |
 | `cert create-http` | Creates server and client trust material for HTTP TLS |
 
 Both commands support certificate validity, output paths, generated or explicit
 passwords, repeatable SAN values, a SAN file and explicit overwrite.
 
-See [Certificates](/cli/certificates) for output roles and examples.
+### Certificate algorithms and cluster identities <Tag description={"KDV v26.6+"} />
 
-## SQL command <Tag description={"KDV v26.5+"} />
+| Command | Result |
+| --- | --- |
+| `cert algorithms [--issuance] [--type service] [--match text]` | Lists bundled algorithms or the signatures accepted by `--algorithm` |
+| `cert cluster init` | Creates a password-protected signing CA for a cluster |
+| `cert cluster issue <node> --san <host-or-ip>` | Issues PEM credentials and prints the node's TLS configuration fragment |
+
+See [Certificates](/cli/certificates) for output files, algorithm selection
+and cluster setup.
+
+## SQL commands <Tag description={"KDV v26.6+"} /> [#sql-command]
 
 ```text
-sql [--endpoint target] --vdb name [--execute statement]
+sql grpc [--endpoint target] --vdb name [--execute statement | --file path]
+sql jdbc --url <jdbc:kubling:URL> [--execute statement | --file path]
 ```
 
-Without `--execute`, the command opens an interactive SQL terminal. It uses
-Kubling's client gRPC transport, enables TLS by default and authenticates a
-normal VDB session. See [KDV SQL terminal](/cli/sql-terminal) for
-connection options, credential precedence, interactive commands and display
-controls.
+Omit both input options to open the interactive terminal. Run `kdv sql grpc
+--help` or `kdv sql jdbc --help` for protocol-specific options. See the
+[KDV SQL terminal](/cli/sql-terminal) for examples and the migration from 26.5.
 
 ## Output and automation
 

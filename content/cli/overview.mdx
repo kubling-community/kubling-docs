@@ -23,8 +23,9 @@ KDV provides the Kubling-specific project workflow:
 
 **SQL terminal** <Tag description={"KDV v26.5+"} />
 
-The [KDV SQL terminal](/cli/sql-terminal) runs interactive or one-shot
-SQL through Kubling's client gRPC transport.
+The [KDV SQL terminal](/cli/sql-terminal) runs interactive or one-shot SQL.
+From KDV 26.6, choose `sql grpc` or `sql jdbc` and use `--file` to run a SQL
+file through either client. <Tag description={"KDV v26.6+"} />
 
 KDV does not embed or replace the Kubling runtime. It uses the project
 environment's selected image for local workflows and exports the artifacts
@@ -41,9 +42,8 @@ needed by the production delivery model.
 | Helm or GitOps | Deploy and reconcile the generated Kubernetes resources |
 | Artifact repository | Publish versioned Modules and externally delivered runtime bundles |
 
-KDV is available through multiple distribution channels. Generated projects
-include a container-backed launcher pinned to the KDV version used to create
-them, which is why the remaining guides use `./kdv` for project commands.
+Generated projects include a container-backed `./kdv` launcher. Set `KDV_IMAGE`
+to a versioned image for reproducible project and CI runs.
 
 ## Choose the next guide
 

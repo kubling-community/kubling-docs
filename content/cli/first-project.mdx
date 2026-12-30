@@ -17,8 +17,7 @@ GNU Make is optional. The commands below use `./kdv` directly.
 <Callout type="info">
   This guide uses the official KDV container so the bootstrap flow is the same
   across supported development and CI environments. A native package exposes
-  the same commands, but the examples intentionally continue with the
-  project-pinned `./kdv` launcher.
+  the same commands. The examples below use the generated `./kdv` launcher.
 </Callout>
 
 <Steps>
@@ -38,9 +37,8 @@ docker run --rm \
 The command creates the project atomically. It also prints the generated local
 administrator username, password and the path to `local.properties`.
 
-The project includes an executable `./kdv` launcher pinned to the KDV version
-that created it. Set `KDV_IMAGE` only when you intentionally want to run the
-project with another CLI image.
+The executable `./kdv` launcher uses the official `latest` image by default.
+Set `KDV_IMAGE` to a versioned image or digest to pin KDV for the project.
 
 <Callout type="warning">
   The launcher connects KDV to the selected local Docker socket. Access to that

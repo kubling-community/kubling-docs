@@ -43,6 +43,6 @@ workflows instead of starting an unconfigured container:
 | Create an editable project | [Create a project with KDV](/cli/first-project) |
 | Build or deploy an existing project | [Build and deploy](/cli/build-deploy) |
 
-Projects created by KDV include a launcher pinned to the CLI image used to
-create them. Keep that launcher under version control so developers and CI run
-the same CLI release.
+The generated `./kdv` launcher uses the official `latest` image by default.
+Set `KDV_IMAGE` to a versioned image or digest so developers and CI use the
+same release. See [Install KDV](/cli/install#container-image).

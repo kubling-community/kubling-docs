@@ -41,9 +41,10 @@ formats.
 kdv cert create --san kubling.internal.example.com,10.20.0.15
 ```
 
-The command generates a server identity and the trust material clients use to
-validate it. It also generates the additional server truststore and client
-identity required for mutual TLS.
+Use the server identity to configure the listener and the CA certificate to
+configure client trust. Kubling's public SQL listeners use server-authenticated
+TLS. The private cluster transport uses mutual TLS and
+[separate node credentials](/cli/certificates#cluster-certificates).
 
 When passwords are omitted, KDV generates them and displays them once. Store
 the passwords securely and provide every DNS name and IP address clients will

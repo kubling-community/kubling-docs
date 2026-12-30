@@ -1,65 +1,101 @@
-import { Callout } from 'nextra/components'
+import { Callout, Tabs } from 'nextra/components'
 import Tag from '../../component/Tag'
 
 # KDV SQL terminal <Tag description={"KDV v26.5+"} />
 
-`kdv sql` opens an interactive SQL session through Kubling's client gRPC
-transport. Use it to inspect a Virtual Database, run ad hoc queries or execute
-one statement from a script without installing a JDBC or PostgreSQL client.
+Use `kdv sql` to query a Virtual Database (VDB) from a terminal or a script.
+Queries run under the supplied user's roles and data-access policies.
+For application integration, see the [official clients](/clients/drivers).
 
-For application integration, use an [official gRPC client](/clients/grpc)
-instead of invoking the terminal as a subprocess.
-
-<Callout type="info">
-  The terminal authenticates a normal Kubling session. Queries run as the
-  supplied user and remain subject to that VDB's authentication, roles and
-  data-access policies.
+<Callout type="warning">
+  From KDV 26.6, select a protocol after `kdv sql`. Change existing scripts
+  from `kdv sql --vdb …` to `kdv sql grpc --vdb …`. Use `kdv --version` or
+  `./kdv --version` to check the version your workflow runs.
 </Callout>
 
 ## Before you connect
 
-You need:
+Install [KDV](/cli/install) and have the VDB name, login credentials and an
+endpoint for an enabled [client transport](/concepts/transports). The examples
+below use KDV 26.6 or later.
 
-- [KDV 26.5 or later](/cli/install)
-- an enabled [client gRPC transport](/clients/grpc#enable-the-transport)
-- the transport endpoint and Virtual Database name
-- credentials accepted by that Virtual Database
+## Open an interactive session <Tag description={"KDV v26.6+"} /> [#open-an-interactive-session]
 
-TLS is enabled by default. Use `--plaintext` only for an isolated local
-runtime whose gRPC listener is configured without TLS.
+<Tabs items={['gRPC', 'Native JDBC']} storageKey="kdv-sql-transport">
+<Tabs.Tab>
 
-## Open an interactive session
-
-For a local project, obtain its dynamically assigned gRPC endpoint from
-`project status`, then connect with the host-installed CLI:
+For an isolated local project with a plaintext gRPC listener, get the port
+from `kdv project status` and substitute it for `<grpc-port>`.
 
 ```shell copy
 kdv project status
-kdv sql \
-  --endpoint 127.0.0.1:<grpc-port> \
+kdv sql grpc \
+  --endpoint '127.0.0.1:<grpc-port>' \
   --plaintext \
   --vdb ProviderQuickstartVDB
 ```
 
-When the command runs from a generated project's directory, KDV reads the
-administrator username and password from `local.properties`. If credentials
-are still missing in an interactive terminal, it prompts for the username and
-reads the password without echo.
+</Tabs.Tab>
+<Tabs.Tab>
 
-For a TLS-enabled remote endpoint, omit `--plaintext` and identify the user:
+Use a `jdbc:kubling:` URL with the VDB name, host and native port. This example
+uses TLS and the [JDBC client settings below](#jdbc-tls).
 
 ```shell copy
-kdv sql \
-  --endpoint kubling.example.com:50051 \
-  --vdb OperationsVDB \
+kdv sql jdbc \
+  --url 'jdbc:kubling:OperationsVDB@mms://db.example.com:35482' \
+  --connection-properties ./jdbc.properties \
   --username alice
 ```
 
-<Callout type="warning">
-  These examples use the host-installed `kdv` command. When the CLI runs in a
-  container, the target must be reachable from that container; its
-  `127.0.0.1` is not the host runtime.
-</Callout>
+</Tabs.Tab>
+</Tabs>
+
+When you run the CLI in a container, use an endpoint reachable from that
+container and mount any SQL, credentials or TLS files the command reads.
+The examples above run on the host.
+
+## Connection security
+
+### gRPC TLS <Tag description={"KDV v26.6+"} /> [#grpc-tls]
+
+gRPC uses TLS and the platform's trusted CAs by default. For a private CA,
+provide its PEM certificate bundle with `--tls-ca`.
+
+```shell copy
+kdv sql grpc \
+  --endpoint db.example.com:50051 \
+  --vdb OperationsVDB \
+  --tls-ca ./tls/server-ca.pem \
+  --username alice
+```
+
+Kubling's public SQL listeners use server-authenticated TLS. For a gateway
+that requires mutual TLS, supply both `--tls-cert` with the PEM client
+certificate chain and `--tls-key` with its unencrypted PKCS#8 PEM private key.
+The PEM options and `--plaintext` are mutually exclusive. KDV verifies the
+server certificate and hostname, and SQL login credentials are still required.
+
+### JDBC TLS <Tag description={"KDV v26.6+"} /> [#jdbc-tls]
+
+Use `mms://` in the URL for TLS. Reserve `mm://` for an explicitly plaintext
+listener on an isolated network. For a private CA, create `jdbc.properties`
+with the client truststore that holds the CA certificate.
+
+```properties copy
+com.kubling.ssl.keyStoreType=PKCS12
+com.kubling.ssl.trustStore=./client-truststore.ks
+com.kubling.ssl.trustStorePassword=YOUR_TRUSTSTORE_PASSWORD
+com.kubling.ssl.checkExpired=true
+com.kubling.ssl.trustAll=false
+com.kubling.ssl.allowAnon=false
+```
+
+Protect this file as a secret. Relative store paths resolve from the CLI's
+working directory. `--connection-properties` takes precedence over
+`connectionPropsFilePath` in the JDBC URL. For client identity settings,
+including `keyStore` and `keyStorePassword`, see the
+[JDBC networking properties](/clients/drivers/native_jdbc#client-networking-properties-file).
 
 ## Work in the terminal
 
@@ -77,7 +113,7 @@ The terminal keeps complete statements in history and supports `Ctrl-R` search.
 
 Up and Down move within recalled multiline SQL. Shift+Up and Shift+Down move
 between complete history entries. KDV stores up to 1,000 completed statements
-in the user's XDG state directory; the generated container launcher preserves
+in the user's XDG state directory. The generated container launcher preserves
 that state across runs.
 
 <Callout type="warning">
@@ -87,45 +123,71 @@ that state across runs.
 
 ## Execute one statement
 
-Use `--execute` for a non-interactive command:
+Use `--execute` to send SQL directly and exit.
 
 ```shell copy
-kdv sql \
-  --endpoint 127.0.0.1:<grpc-port> \
-  --plaintext \
-  --vdb ProviderQuickstartVDB \
-  --execute 'SELECT * FROM planning.PROJECT'
+kdv sql grpc \
+  --endpoint db.example.com:50051 \
+  --vdb OperationsVDB \
+  --execute 'SELECT 1'
 ```
 
-For automation, supply credentials through the execution environment or its
-secret manager rather than placing a password in shell history.
+For automation, supply the login through a secret-backed credentials file or
+the gRPC credential environment variables.
+
+### Run a SQL file <Tag description={"KDV v26.6+"} /> [#run-a-sql-file]
+
+Both clients accept a UTF-8 file with `--file`. This example runs `report.sql`
+over gRPC with login credentials from a separate file.
+
+```shell copy
+kdv sql grpc \
+  --endpoint db.example.com:50051 \
+  --vdb OperationsVDB \
+  --properties ./credentials.properties \
+  --file ./report.sql
+```
+
+Use either `--execute` or `--file`. KDV sends the entire file to Kubling in one
+execution, preserving comments, quoted text and line breaks. Put one complete
+statement in the file. For an atomic batch, write a complete `BEGIN ATOMIC … END`
+block. Transaction guarantees depend on Kubling and the participating Data
+Sources.
 
 ## Connection and display options
 
-| Option | Behavior |
+For gRPC, `--endpoint` (alias `--target`) defaults to `127.0.0.1:50061`.
+Set `--vdb` or `KUBLING_GRPC_VDB` to select the VDB. Use `--vdb-version` if
+you need a specific version. For JDBC, the required `--url` supplies both the
+endpoint and the VDB.
+
+| Shared option | Behavior |
 | --- | --- |
-| `--endpoint`, `--target` | gRPC target; defaults to `127.0.0.1:50061` |
-| `--plaintext` | Disable TLS for an isolated local endpoint |
-| `--vdb` | Required Virtual Database name |
-| `--vdb-version` | Optional Virtual Database version |
 | `-u`, `--username` | Login username |
-| `--password` | Login password; prefer the prompt or a secret-backed environment variable |
-| `--properties <file>` | Read `KUBLING_ADMIN_USERNAME` and `KUBLING_ADMIN_PASSWORD` from a project properties file |
-| `-e`, `--execute <sql>` | Execute one statement and exit |
-| `--max-rows` | Rows retained for display; defaults to `1000` |
-| `--display` | Result layout: `auto`, `table` or `expanded` |
-| `--width` | Display width; `0` selects the terminal width, `COLUMNS` or 120 characters |
-| `--timeout` | RPC timeout in seconds; defaults to `30` |
+| `--password` | Login password. Prefer the prompt or secret-backed credentials. |
+| `--properties <file>` | Read `KUBLING_ADMIN_USERNAME` and `KUBLING_ADMIN_PASSWORD` from a credentials file |
+| `-e`, `--execute <sql>` | Execute inline SQL and exit |
+| `-f`, `--file <file>` | Execute SQL from a UTF-8 file and exit. Available in KDV 26.6+. |
+| `--max-rows` | Number of rows retained for display. Defaults to `1000`. |
+| `--display` | Automatic, table or expanded results (`auto`, `table`, `expanded`) |
+| `--width` | Display width. `0` uses the terminal width, `COLUMNS` or 120 characters. |
+| `--timeout` | Connection and statement timeout in seconds. Defaults to `30`. |
 
-Automatic display uses a table for compact results and switches wide results
-to expanded records without truncating values. `--max-rows` bounds only what
-the terminal retains for display: the query still runs normally and the client
-consumes the complete server stream. When the server provides structured
-diagnostics, the terminal preserves the stable Kubling error identifier.
+Automatic display uses a table for compact results and expanded records for
+wide results without truncating values. The client consumes the complete
+result and retains up to `--max-rows` rows for display. The gRPC client shows
+the Kubling error code when the server provides it. The JDBC client shows the
+SQL state when available.
 
-## Environment variables
+## Credentials and environment variables [#environment-variables]
 
-The terminal accepts:
+For each login value, explicit flags take precedence, followed by credentials
+from gRPC environment variables or the JDBC URL, then the credentials file.
+Use `--properties` to select that file. By default KDV reads `local.properties`
+in the working directory when present. In an interactive terminal, KDV prompts
+for any missing values and reads the password without echo.
+
+The gRPC client accepts the following environment variables.
 
 - `KUBLING_GRPC_TARGET`
 - `KUBLING_GRPC_PLAINTEXT`
@@ -134,12 +196,9 @@ The terminal accepts:
 - `KUBLING_GRPC_USERNAME`
 - `KUBLING_GRPC_PASSWORD`
 
-Explicit command options take precedence over environment variables.
-Environment credentials take precedence over the properties file, and the
-interactive prompts are the final fallback. The VDB name is never inferred or
-prompted.
+Explicit gRPC connection options take precedence over environment variables.
 
 <Callout type="info">
-  The first SQL terminal release does not provide parameter binding,
-  transaction meta-commands or LOB download commands.
+  For prepared statements, transaction APIs or streamed LOBs, use an
+  [application client](/clients/drivers).
 </Callout>

@@ -79,6 +79,9 @@ Mutual TLS is required for this private transport; there is no plaintext
 cluster mode. Its PEM settings are separate from the public transport's
 `sslConfig`.
 
+With KDV 26.6 or later, generate these PEM files for each node with
+[`kdv cert cluster`](/cli/certificates#cluster-certificates).
+
 ### Enable clustered Soft Transactions
 
 Merge this fragment into the application configuration for `node-a`. It uses
@@ -99,7 +102,7 @@ clustering:
     tls:
       certificateChainFilePath: "/etc/kubling/tls/node-a.crt"
       privateKeyFilePath: "/etc/kubling/tls/node-a.key"
-      trustedCaCertificatesFilePath: "/etc/kubling/tls/cluster-ca.crt"
+      trustedCaCertificatesFilePath: "/etc/kubling/tls/cluster-ca.pem"
   seeds:
     - instanceName: "node-a"
       address: "node-a.internal"
