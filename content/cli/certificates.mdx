@@ -1,15 +1,16 @@
 import { Callout } from 'nextra/components'
 import Tag from '../../component/Tag'
+import CertificateSignatureList from '../../component/cli/CertificateSignatureList'
 
 # Certificates <Tag description={"KDV v26.3+"} />
 
-KDV can create certificate material that Kubling and its clients can consume
-directly. Use separate commands for client transports and the HTTP server.
+KDV generates certificates for SQL listeners, HTTPS and the private cluster
+transport.
 
 ## Client transport certificates
 
-`cert create` generates the stores required by the native, gRPC and
-PostgreSQL-compatible transports:
+`cert create` generates the server keystore for the native, gRPC and
+PostgreSQL-compatible listeners, along with client trust and identity material.
 
 ```shell copy
 ./kdv cert create \
@@ -22,11 +23,12 @@ The default outputs are:
 | --- | --- |
 | `server.ks` | Server identity and certificate chain |
 | `client-truststore.ks` | CA material used by clients to verify the server |
-| `server-truststore.ks` | CA material used by the server to verify client certificates |
+| `server-truststore.ks` | CA material for a TLS endpoint that verifies client certificates |
 | `client.p12` | Client identity used for mutual TLS |
 
-One-way TLS uses the server identity and the client truststore. Mutual TLS also
-uses the server truststore and client identity.
+Kubling's public SQL listeners use the server identity for TLS. Configure the
+client to trust the issuing CA. For the client side of a mutual TLS connection
+to a compatible endpoint, see the [SQL terminal TLS options](/cli/sql-terminal#connection-security).
 
 ## HTTP certificates
 
@@ -39,6 +41,88 @@ uses the server truststore and client identity.
 
 The default outputs are `server-http.ks` and
 `client-http-trust.ks`.
+
+## Cluster certificates <Tag description={"KDV v26.6+"} /> [#cluster-certificates]
+
+On the signing host, create a CA once. Use that CA to issue a separate
+certificate for each node. Pass the DNS name or IP in the node's
+`clustering.transport.advertiseAddress` to `--san`.
+
+```shell copy
+kdv cert cluster init
+kdv cert cluster issue node-a --san node-a.internal
+kdv cert cluster issue node-b --san node-b.internal
+```
+
+`init` stores the CA certificate and signing key in `cluster-ca.p12` by
+default. Both commands prompt for the password. For automation, supply
+`KDV_CLUSTER_CA_PASSWORD` through a secret environment variable. Use `--ca`
+on both commands to select a different keystore path.
+
+`issue` writes three PEM files to `tls/<node>` and prints a
+`clustering.transport.tls` configuration fragment.
+
+| File in `tls/node-a` | Purpose |
+| --- | --- |
+| `node-a.crt` | Node certificate for client and server authentication |
+| `node-a.key` | Node's private key |
+| `cluster-ca.pem` | CA certificate used to verify peer identities |
+
+Keep `cluster-ca.p12` on the signing host. Mount each node's three PEM files
+on that node and update the paths in the fragment to match the mounts. Give
+the Kubling process read access to the private key and restrict access to that
+file. For the application configuration, see [Configure the cluster](/engine/clustering#configure-the-cluster).
+
+Node certificates default to 180 days. The CA defaults to 3,650 days. To
+renew a node certificate, issue it from the same CA to a new directory using
+`--output`.
+
+## Certificate algorithms <Tag description={"KDV v26.6+"} /> [#certificate-algorithms]
+
+Use `--algorithm` on `cert create`, `cert create-http`, `cert cluster init`
+or `cert cluster issue`. KDV selects the signature algorithm and generates a
+matching key pair. The default for `create`, `create-http` and `cluster init`
+is `SHA512withRSA` with a 2048-bit RSA key. `cluster issue` uses the CA's
+signature algorithm by default. An explicit choice must work with the CA's
+signing key.
+
+```shell copy
+kdv cert algorithms --issuance
+kdv cert algorithms --issuance --match ml-dsa
+```
+
+`--issuance` lists the signatures accepted by `--algorithm` in your installed
+version, with their X.509 object identifiers. `--match` filters names without
+regard to case. Run `kdv cert algorithms` for the full catalog.
+
+### Post-quantum signatures
+
+To evaluate post-quantum certificates in a test deployment, try `ML-DSA-65`.
+NIST specifies this signature parameter set in FIPS 204. RFC 9881 defines
+its use in X.509 certificates. [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)
+· [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html)
+
+```shell copy
+kdv cert create-http --algorithm ML-DSA-65 --san api.internal.example.com
+```
+
+Check that the server, clients and any TLS gateways can complete a handshake
+with the generated credentials before deploying them. The certificate signature
+serves authentication. TLS negotiates session key establishment separately.
+[TLS 1.3](https://www.rfc-editor.org/rfc/rfc9846.html)
+
+For U.S. National Security Systems, NSA's CNSA 2.0 profile specifies
+`ML-DSA-87` for digital signatures. Follow your deployment's security policy
+when selecting parameters. [NSA CNSA 2.0 FAQ](https://www.nsa.gov/Portals/75/documents/CNSA%20Suite%20documents%2009-2026/CSI_CNSA_2.0_FAQ_.pdf#page=3)
+
+### Certificate signature list
+
+<details>
+<summary>Show all 117 certificate signatures in KDV 26.6</summary>
+
+<CertificateSignatureList />
+
+</details>
 
 ## Subject Alternative Names
 
@@ -57,12 +141,12 @@ removed.
 
 ## Passwords and existing files
 
-When passwords are omitted, KDV generates them and prints the resulting values
-and expiration time. Store those passwords in the deployment's secret manager;
-do not commit them with the generated stores.
+For `cert create` and `cert create-http`, KDV generates and displays any store
+password you omit. Keep the passwords in the deployment's secret manager.
 
-The default validity is 180 days. Use `--validity` to set a different positive
-number of days according to the organization's certificate policy.
+The default validity for transport and HTTP certificates is 180 days. Use
+`--validity` to set a positive number of days that follows your certificate
+policy.
 
 KDV refuses to replace existing outputs unless `--overwrite` is supplied:
 

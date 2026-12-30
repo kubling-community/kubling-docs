@@ -41,7 +41,7 @@ workflows. Starter-specific Module directories and an optional
 | `descriptor/` and Module directories | Descriptor and Module sources | Review and edit |
 | `.env*` | Non-secret runtime settings for Compose | Review and edit |
 | `local.properties` | Local credentials and sensitive properties | Keep outside version control |
-| `kdv` | Project-pinned KDV launcher | Use for project commands |
+| `kdv` | Container-backed KDV launcher | Use for project commands. Set `KDV_IMAGE` to pin the CLI image. |
 | `.kdv/` | Generated builds, instance state and reports | Do not edit or commit |
 
 <Callout type="info">
